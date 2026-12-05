@@ -5,8 +5,9 @@ name: video tool page
 # Publishes video-tool/, the page that makes the timelapse video in the visitor's browser, to this
 # repository's GitHub Pages site. It runs when the page changes on main, or by hand. It holds no
 # secret; the Pages token it asks for is GitHub's own, for this one deployment. Pages on a private
-# repository needs a paid plan, so the first run is after the repository goes public, with
-# Settings, Pages, Source set to "GitHub Actions".
+# repository needs a paid plan, so while the repository is private the deploy job is skipped and
+# only the tests run. The first deployment is after the repository goes public, with Settings,
+# Pages, Source set to "GitHub Actions".
 on:
   push:
     branches:
@@ -28,9 +29,9 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -39,6 +40,7 @@ jobs:
 
   deploy:
     needs: tests
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,7 +50,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The page and the modules it loads, and nothing else: not its tests, not the rest of the repo.
       - name: Gather the page's files
