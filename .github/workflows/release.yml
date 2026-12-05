@@ -76,7 +76,9 @@ jobs:
       - name: Install the builder and mpy-cross
         run: |
           npm install --prefix "$RUNNER_TEMP/b3-builder" "github:Bespok3d/b3-builder#$BUILDER_COMMIT"
-          python -m pip install --quiet "mpy-cross==1.29.0"
+          # PyPI has no plain 1.29.0, only 1.29.0.post2 (a repackaging of the same compiler, so the
+          # same bytecode). Pinned exactly rather than to 1.29.* because this job holds the signing key.
+          python -m pip install --quiet "mpy-cross==1.29.0.post2"
 
       - name: Build what the tag publishes
         env:
