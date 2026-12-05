@@ -1019,7 +1019,10 @@ park is never reached (the slicer calls the macro at layer changes only), so tha
 frame at print end.
 
 **The macro arms itself (plugin 0.1.0 and park 0.1.0, written 2026-12-05; tested with pretend
-readings and the macro's template rendered as Klipper does, not yet on a printer).**
+readings and the macro's template rendered as Klipper does; measured on his U1 the same evening:
+a 27 mm cone, 133 layers at 0.2 mm, every layer, parked, Nikon D7000 on the cable, the slicer's
+slow-down for cooling off so the tip's layers took a second or two: 134 asked, 134 sent, 0 missed,
+a picture of every layer to the tip and the end frame, the head parked at each).**
 *Measured on the Christmas tree (2026-12-05, 449 layers, every layer, parked, D3100 on the cable):*
 430 pictures, 20 shown missed as "a layer came and went between two looks"; the plugin's log
 names 21 layers without a picture, all at the top: every other one from layer 422, then layers 439
