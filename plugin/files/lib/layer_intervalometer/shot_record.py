@@ -14,7 +14,8 @@ What the words mean, as the page shows them:
   that is "sent": the phone was sent the key. Whether the camera took the picture, only the
   camera can show.
 - **missed**: a shot that was asked and not confirmed, with the box's reason, or a frame lost to
-  layers that came and went between two polls (`layer-unseen`) and was never asked at all. How
+  layers that came and went between two polls (`layer-unseen`) and was never asked at all, or to
+  a park the head made and came back from between two polls (`park-unseen`). How
   many frames that is depends on "every N layers", so the shot policy counts them, not this.
 - **pictures off**: shots that were due while "Take pictures" was off, and so never asked.
 """
@@ -33,6 +34,9 @@ RECENT_PRINTS_KEPT = 10
 
 CONFIRMED_RESULT = "ok"
 LAYER_UNSEEN = "layer-unseen"
+# A park the macro made and returned from between two readings, so no picture was taken in it
+# (since 0.1.0, with a macro that arms itself).
+PARK_UNSEEN = "park-unseen"
 # A box that answered for the shot and listed no output at all.
 NO_OUTPUT = "no-output"
 
@@ -97,6 +101,11 @@ class ShotRecord:
         """Frames lost to layers no poll saw, against the newest print."""
         if self.prints and count > 0:
             self.prints[-1].miss(LAYER_UNSEEN, count)
+
+    def parks_unseen(self, count: int) -> None:
+        """Parks made with no picture, against the newest print."""
+        if self.prints and count > 0:
+            self.prints[-1].miss(PARK_UNSEEN, count)
 
     def skipped_while_off(self) -> None:
         """A shot that was due while "Take pictures" was off, and so was never asked."""

@@ -1,16 +1,16 @@
 # Changelog: Layer Intervalometer, park the head
 
-## 0.0.2
+## 0.1.0
 
-The head now goes to the spot and back at your printer's own top speed and acceleration (the
-`max_velocity` and `max_accel` in printer.cfg), instead of whatever the slicer had set for the
-layer. On the first layers that was a slow first-layer acceleration, and the park crawled. The
-speed and acceleration the print had are put back as soon as the head is back. Works with every
-Layer Intervalometer from 0.0.14 on; 0.0.14 and 0.0.15 still ask for 150 mm/s, which is kept.
+The first release: the `LI_PARK_SHOT` macro that moves the head out of the camera's way for a
+picture, called from the slicer's Timelapse G-code at each layer change, and doing nothing unless
+the Layer Intervalometer plugin has asked for a park.
 
-## 0.0.1
+**It parks every due layer, however short.** For pictures every few layers it now sets its own next
+park each time it parks, instead of waiting for the plugin to ask again. Before, on layers shorter
+than the plugin's turnaround, layers went by without a park and so without a picture. If the plugin
+stops acknowledging its pictures, the macro stops parking after 3 parks, and the print goes on as
+if nothing were armed. It needs plugin 0.1.0 to arm it this way; an older plugin arms it one park
+at a time, as before.
 
-The first version: the `LI_PARK_SHOT` macro, for parked pictures with Layer Intervalometer 0.0.14
-or newer. It does nothing unless the plugin has asked for a park, so a file sliced with the line
-prints as before without the plugin. It lives in its own package so that the plugin's updates
-never restart Klipper; this one restarts Klipper when it is installed.
+The history before this release is in `CHANGELOG_DEV.md` in the repository.

@@ -1018,6 +1018,30 @@ shot policy sees every N layers). Note, true of 0.0.14 too: with parking on, the
 park is never reached (the slicer calls the macro at layer changes only), so that picture is the
 frame at print end.
 
+**The macro arms itself (plugin 0.1.0 and park 0.1.0, written 2026-12-05; tested with pretend
+readings and the macro's template rendered as Klipper does, not yet on a printer).**
+*Measured on the Christmas tree (2026-12-05, 449 layers, every layer, parked, D3100 on the cable):*
+430 pictures, 20 shown missed as "a layer came and went between two looks"; the plugin's log
+names 21 layers without a picture, all at the top: every other one from layer 422, then layers 439
+to 449, which printed in about 8 s together. *Cause (read from the code):* the follower took each
+parked picture and then armed the next park through a Moonraker script, which Klipper runs only
+after the parking macro has finished its wait, while no reading was made; a layer shorter than
+that passed its `LI_PARK_SHOT` call unarmed. *Fix:* two new macro variables. `park_every` (0, the
+default, parks once per arming as before) makes the macro set `park_at_layer` to the next due
+layer, `(layer // park_every + 1) * park_every`, each time it parks; `shots_taken` is the service's
+count of parks it has taken pictures for, written after each picture from a thread of its own
+(`background_scripts.py`), so no reading waits on Klipper's queue. The macro arms itself again only
+while `shot_requests - shots_taken` is under 3 (`PARKS_AHEAD_AT_MOST`), so a service that stopped
+costs at most 3 parks. The service arms once per run of layer pictures, re-arms when the macro has
+stopped, disarms the macro when the print ends or when pictures or parking are switched off, and
+on the top layer replaces a park set past it by the end frame's (every N can step over the End
+G-code's call). A reading that finds more parks than one counts the others as `park-unseen`; layers
+no reading saw cost no frame while the macro arms itself, so they are no longer counted as
+`layer-unseen`. Time pictures, the end frame, and a macro older than 0.1.0 (no `park_every` in the
+query's answer) are still parked one at a time; with an older macro the plan card says to update
+it. The cost, accepted: every due layer gets its park, so a print of very short layers takes about
+3 s longer per due layer than before (on the tree's top, about half a minute).
+
 ## 5. The line protocol (proposal)
 
 Plain text, one line per message, newline ended, ASCII only. The printer always speaks first. The

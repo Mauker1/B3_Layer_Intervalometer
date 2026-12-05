@@ -44,6 +44,10 @@ It never retracts or unretracts: the slicer has already retracted when it calls 
 unretracts by itself before the next layer. A slicer that does not retract before its timelapse
 G-code may leave a small blob where the head left the print.
 
-The plugin never asks for more than one park at a time, and a park that was asked for and never
-reached is dropped at the next print. If the plugin stops, at most one more park happens with no
-picture.
+**Since 0.1.0, for pictures every few layers, the macro arms itself**: each time it parks, it sets
+its next park, the next due layer, so a print of very short layers is parked at every due layer
+however quickly the plugin answers. The plugin acknowledges each picture it takes; if it stops,
+the macro stops arming itself after 3 parks with no picture, and the print goes on unparked. The
+plugin disarms the macro when the print ends. With plugin 0.0.x, or for pictures by time, it parks
+once per request, as before. A park that was asked for and never reached is dropped at the next
+print.

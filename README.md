@@ -13,7 +13,7 @@ no box at all.
 An intervalometer is the remote that makes a camera take a picture every so often. This one's
 interval is a layer.
 
-![Four pictures from one print: the empty bed, two layers part way up, and the finished part, each with the head parked at the back](images/cube-frames.jpg)
+![Four pictures from one print: the empty bed, the Christmas tree a third of the way up and two thirds up with its prime tower beside it, and the finished tree with its gold star](images/tree-frames.jpg)
 
 **To build one and use it, read the [user guide](GUIDE.md).** If it is useful to you:
 
@@ -23,9 +23,9 @@ interval is a layer.
 
 | Part | What it is | Version |
 | --- | --- | --- |
-| The plugin (`plugin/`) | follows the print and decides when a picture is due; its page shows the box, the plan and a record of every print | 0.0.28 |
-| The park macro (`park-macro/`) | moves the head out of the camera's way for each picture | 0.0.2 |
-| The USB camera companion (`usb-camera/`) | fires a camera plugged into the printer's USB, through gphoto2, with no box | 0.0.2 |
+| The plugin (`plugin/`) | follows the print and decides when a picture is due; its page shows the box, the plan and a record of every print | 0.1.0 |
+| The park macro (`park-macro/`) | moves the head out of the camera's way for each picture | 0.1.0 |
+| The USB camera companion (`usb-camera/`) | fires a camera plugged into the printer's USB, through gphoto2, with no box | 0.1.0 |
 | The box firmware (`firmware/`) | MicroPython on a XIAO ESP32-C3 on the carrier board (or an ESP32-S3 or C5 board, Bluetooth only) | 0.6.1 |
 | The video tool (`video-tool/`) | a web page that makes the video from the pictures, on your own computer | |
 

@@ -195,7 +195,13 @@ def test_the_snapshot_says_how_the_printer_answered() -> None:
         "video_plan": None,
         "prints": [],
         "record_problem": None,
-        "parking": {"macro_installed": False, "armed_for_layer": None, "parks": 0, "problem": None},
+        "parking": {
+                "macro_installed": False,
+                "macro_arms_itself": False,
+                "armed_for_layer": None,
+                "parks": 0,
+                "problem": None,
+            },
     }
     follower.follow_once()
     snapshot = follower.snapshot()

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from layer_intervalometer.background_scripts import BackgroundScripts
 from layer_intervalometer.box_watch import BoxWatch
 from layer_intervalometer.fault_history import FaultHistory
 from layer_intervalometer.free_running_timer import FreeRunningTimer
@@ -79,6 +80,10 @@ def started_parts(arguments: argparse.Namespace) -> ServiceParts:
     )
     print_follower.look_up_ending = partial(ending_from_history, arguments.moonraker)
     print_follower.parked.run_script = partial(run_gcode_script, arguments.moonraker)
+    # The acknowledgements of parked pictures go out from their own thread (0.1.0).
+    print_follower.parked.send_in_background = BackgroundScripts(
+        partial(run_gcode_script, arguments.moonraker)
+    ).send
     print_follower.parked.read_reach = partial(read_reach, arguments.moonraker)
     timer = FreeRunningTimer(
         spaced_box, settings_store.current, lambda: print_follower.tracker.active

@@ -14,13 +14,16 @@ import re
 from pathlib import Path
 
 from layer_intervalometer.page_park_view import SLICER_LINE
-from layer_intervalometer.park_arming import arming_script
+from layer_intervalometer.park_arming import SelfArming, acknowledgement_script, arming_script
 from layer_intervalometer.park_macro import (
     KEPT_BY_THE_MACRO,
     LEFT_AT_THE_MACROS_DEFAULT,
+    PARK_EVERY,
     PARK_MACRO,
     PARK_MACRO_OBJECT,
+    PARKS_AHEAD_AT_MOST,
     SET_BY_THE_SERVICE,
+    SHOTS_TAKEN,
     ParkMacroState,
     park_macro_in,
 )
@@ -67,10 +70,22 @@ def test_the_macro_declares_every_variable_the_service_sets_or_reads_and_no_othe
 
 
 def test_every_variable_the_arming_sets_is_one_the_macro_declares() -> None:
-    script = arming_script(3, (135.5, 267.0), 2.0, 1.5)
+    script = arming_script(3, (135.5, 267.0), 2.0, 1.5, SelfArming(1, 7))
     set_variables = set(re.findall(r"VARIABLE=(\w+)", script))
     assert set_variables == set(SET_BY_THE_SERVICE)
     assert set(re.findall(r"MACRO=(\w+)", script)) == {PARK_MACRO}
+
+
+def test_an_older_macro_is_armed_without_the_two_variables_it_does_not_have() -> None:
+    # Klipper refuses a script that sets a variable the macro does not declare.
+    script = arming_script(3, (135.5, 267.0), 2.0, 1.5)
+    assert PARK_EVERY not in script
+    assert SHOTS_TAKEN not in script
+
+
+def test_the_layer_is_set_last_so_the_macro_never_parks_on_half_an_arming() -> None:
+    lines = arming_script(3, (135.5, 267.0), 2.0, 1.5, SelfArming(2, 7)).splitlines()
+    assert lines[-1].endswith("VARIABLE=park_at_layer VALUE=3")
 
 
 def test_the_macro_never_retracts_or_extrudes() -> None:
@@ -109,9 +124,37 @@ def test_the_service_no_longer_sets_the_speed() -> None:
     assert "travel_mm_s" not in arming_script(3, (135.5, 267.0), 2.0, 1.5)
 
 
-def test_the_macro_disarms_itself_before_it_moves() -> None:
-    disarm = GCODE.index("VARIABLE=park_at_layer VALUE=-1")
-    assert disarm < GCODE.index("SAVE_GCODE_STATE")
+def test_the_macro_sets_its_next_park_before_it_moves() -> None:
+    # Disarmed (-1), or since 0.1.0 armed for the next due layer, before the head goes anywhere:
+    # a second call during this park must not park again.
+    next_park = GCODE.index("VARIABLE=park_at_layer VALUE={next_park}")
+    assert next_park < GCODE.index("SAVE_GCODE_STATE")
+    assert "if arms_again else -1 %}" in GCODE
+
+
+def test_the_macro_arms_itself_only_while_the_service_keeps_up() -> None:
+    # 2026-12-05, the Christmas tree: 21 short top layers passed while the service armed one park
+    # at a time. The macro now arms the next due layer itself, but a service that stopped
+    # acknowledging costs at most PARKS_AHEAD_AT_MOST parks.
+    assert f"{{% set parks_ahead_at_most = {PARKS_AHEAD_AT_MOST} %}}" in GCODE
+    assert "park_every > 0 and requests - shots_taken < parks_ahead_at_most" in GCODE
+    assert "(layer // park_every + 1) * park_every" in GCODE
+    assert "variable_park_every: 0" in MACRO_TEXT
+
+
+def test_the_acknowledgement_sets_only_the_count_of_pictures_taken() -> None:
+    assert acknowledgement_script(12) == (
+        "SET_GCODE_VARIABLE MACRO=LI_PARK_SHOT VARIABLE=shots_taken VALUE=12"
+    )
+
+
+def test_a_macro_from_0_1_0_reads_as_one_that_arms_itself_and_an_older_one_not() -> None:
+    newer = park_macro_in(
+        answer_with({"park_at_layer": 4, "shot_requests": 2, "park_every": 1, "shots_taken": 2})
+    )
+    older = park_macro_in(answer_with({"park_at_layer": 4, "shot_requests": 2}))
+    assert newer is not None and newer.arms_itself
+    assert older is not None and not older.arms_itself
 
 
 def test_the_readme_gives_the_same_slicer_line_as_the_page() -> None:

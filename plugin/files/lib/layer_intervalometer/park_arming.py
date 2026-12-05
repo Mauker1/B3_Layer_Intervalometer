@@ -7,36 +7,70 @@ send (DESIGN.md 4.3). Arming sets the spot, the lift and the dwell first and the
 Klipper runs a script's lines in order, between two lines of the print file, so the macro never
 sees a layer armed with the previous park's spot. The speed is not set since 0.0.16: the macro's
 default is the printer's own.
+
+Since 0.1.0 an arming can also set `park_every` and `shots_taken`, for a macro that arms itself
+(park 0.1.0), and the acknowledgement after each parked picture sets `shots_taken` alone.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from layer_intervalometer.park_macro import (
     DISARMED,
     DWELL_MS,
     LIFT_MM,
     PARK_AT_LAYER,
+    PARK_EVERY,
     PARK_MACRO,
     PARK_X,
     PARK_Y,
+    SHOTS_TAKEN,
 )
+
+
+@dataclass(frozen=True)
+class SelfArming:
+    """For a macro that arms itself (park 0.1.0): how many layers on to park next (0: once), and
+    the parks the service has taken pictures for so far, which the macro counts its lead from."""
+
+    park_every: int
+    shots_taken: int
 
 
 def variable_line(variable: str, value: float) -> str:
     return f"SET_GCODE_VARIABLE MACRO={PARK_MACRO} VARIABLE={variable} VALUE={value!r}"
 
 
-def arming_script(layer: int, spot: tuple[float, float], lift_mm: float, dwell_s: float) -> str:
-    """Park at the change after this layer: the spot, the lift, the wait, then the layer."""
+def arming_script(
+    layer: int,
+    spot: tuple[float, float],
+    lift_mm: float,
+    dwell_s: float,
+    self_arming: SelfArming | None = None,
+) -> str:
+    """Park at the change after this layer: the spot, the lift, the wait, then the layer.
+
+    `self_arming` only for a macro that declares its two variables: Klipper refuses a script
+    that sets a variable the macro does not have, so an older macro is armed without them.
+    """
     spot_x, spot_y = spot
     lines = [
         variable_line(PARK_X, round(spot_x, 2)),
         variable_line(PARK_Y, round(spot_y, 2)),
         variable_line(LIFT_MM, round(lift_mm, 2)),
         variable_line(DWELL_MS, round(dwell_s * 1000)),
-        variable_line(PARK_AT_LAYER, layer),
     ]
+    if self_arming is not None:
+        lines.append(variable_line(SHOTS_TAKEN, self_arming.shots_taken))
+        lines.append(variable_line(PARK_EVERY, self_arming.park_every))
+    lines.append(variable_line(PARK_AT_LAYER, layer))
     return "\n".join(lines)
+
+
+def acknowledgement_script(shots_taken: int) -> str:
+    """Tell a self-arming macro the parks the service has taken pictures for, so it goes on."""
+    return variable_line(SHOTS_TAKEN, shots_taken)
 
 
 def disarming_script() -> str:

@@ -39,6 +39,7 @@ PRINT_VIEW_SCRIPT = """  var moonrakerText = {
   };
   var missedText = {
     "layer-unseen": "a layer came and went between two looks",
+    "park-unseen": "the head parked and came back between two looks",
     "no-box": "no box was found",
     "no-answer": "the box did not answer",
     "no-output": "the box has no output",

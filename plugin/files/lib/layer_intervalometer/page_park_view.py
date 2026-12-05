@@ -41,6 +41,10 @@ PARK_VIEW_SCRIPT = """  function showParkRows() {
       return "The park macro is not on this printer: install the layer-intervalometer-park " +
         "package first. Until then pictures are taken where the head is.";
     }
+    if (!parking.macro_arms_itself) {
+      return "The park macro is older than 0.1.0: update layer-intervalometer-park, or the " +
+        "shortest layers can pass without their picture.";
+    }
     if (parking.problem) {
       return "The last picture was taken without parking: " + parking.problem;
     }

@@ -122,6 +122,7 @@ def test_each_layer_picture_waits_for_the_park_and_the_ends_are_not_parked() -> 
     assert polls[3] == FOLLOWING_POLL_S
     assert follower.snapshot()["parking"] == {
         "macro_installed": True,
+        "macro_arms_itself": False,
         "armed_for_layer": None,
         "parks": 2,
         "problem": None,
@@ -278,3 +279,127 @@ def test_without_the_end_frame_setting_nothing_is_armed_for_the_end() -> None:
     follow(follower_for(readings, box, moonraker, settings=no_end), len(readings))
     assert moonraker.armed_layers() == ["0", "2"]
     assert box.occasions == ["layer 0 shot", "layer 2 shot"]
+
+
+# Since 0.1.0, a macro that arms itself (park 0.1.0). Its state as the readings show it: the layer
+# it has armed itself for, its parks so far, the layer of the last one, its step, and the parks
+# the service has acknowledged.
+def arming_itself(
+    park_at: int, requests: int, parked_layer: int, every: int = 1, taken: int = 0
+) -> ParkMacroState:
+    return ParkMacroState(park_at, requests, parked_layer, every, taken)
+
+
+NEWER_DISARMED = arming_itself(-1, 0, -1, every=0)
+ACKNOWLEDGED = "VARIABLE=shots_taken VALUE="
+DISARMING = "SET_GCODE_VARIABLE MACRO=LI_PARK_SHOT VARIABLE=park_at_layer VALUE=-1"
+
+
+def acknowledged(moonraker: StandInMoonraker) -> list[str]:
+    return [
+        script.split(ACKNOWLEDGED)[1]
+        for script in moonraker.scripts
+        if script.count("\n") == 0 and ACKNOWLEDGED in script
+    ]
+
+
+class ChangingSettings:
+    """Settings the test can change between two rounds, as the page does."""
+
+    def __init__(self, settings: IntervalometerSettings) -> None:
+        self.now = settings
+
+    def __call__(self) -> IntervalometerSettings:
+        return self.now
+
+
+def test_short_layers_each_get_their_park_once_the_macro_arms_itself() -> None:
+    # The Christmas tree's top (2026-12-05): layers of a few seconds, and a service busy with one
+    # picture while the next layer came and went. Armed once, the macro parked them all; a
+    # reading that finds two parks takes one picture and counts the other as a park unseen.
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = [
+        STANDBY,
+        at(None, NEWER_DISARMED),
+        at(0, NEWER_DISARMED),
+        at(1, arming_itself(1, 1, 0)),
+        at(3, arming_itself(3, 3, 2, taken=1)),
+        at(4, arming_itself(4, 4, 3, taken=3)),
+        at(4, arming_itself(4, 4, 3, taken=4), state="complete"),
+    ]
+    follower = follower_for(readings, box, moonraker)
+    follow(follower, len(readings))
+    assert moonraker.armed_layers() == ["0", "-1"]
+    assert "VARIABLE=park_every VALUE=1" in moonraker.scripts[0]
+    assert "VARIABLE=shots_taken VALUE=0" in moonraker.scripts[0]
+    assert acknowledged(moonraker) == ["1", "3", "4"]
+    assert box.occasions == ["layer 0 shot", "layer 2 shot", "layer 3 shot", "last shot (complete)"]
+    printed = follower.snapshot()["prints"][-1]
+    assert printed["missed"] == {"park-unseen": 1}
+    # Disarmed when the print ended, so it parks nothing in a print the service does not follow.
+    assert moonraker.scripts[-1] == DISARMING
+
+
+def test_a_macro_that_stopped_arming_itself_is_armed_again_at_once() -> None:
+    # It stops after a few parks nobody acknowledged (here three, with one picture taken); the
+    # same reading's layer is due, so the service arms it again there and then.
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = [
+        STANDBY,
+        at(None, NEWER_DISARMED),
+        at(0, NEWER_DISARMED),
+        at(1, arming_itself(-1, 3, 2)),
+    ]
+    follower = follower_for(readings, box, moonraker)
+    follow(follower, len(readings))
+    assert moonraker.armed_layers() == ["0", "1"]
+    assert box.occasions == ["layer 2 shot"]
+    assert follower.snapshot()["prints"][-1]["missed"] == {"park-unseen": 2}
+    assert follower.parked.covers_every_due_layer
+
+
+def test_switching_pictures_off_mid_print_disarms_a_macro_that_arms_itself() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    settings = ChangingSettings(PARKED)
+    readings = [
+        STANDBY,
+        at(None, NEWER_DISARMED),
+        at(0, NEWER_DISARMED),
+        at(1, arming_itself(1, 0, -1)),
+    ]
+    supply: Iterator[MoonrakerReading] = iter(readings)
+    follower = PrintFollower(lambda: next(supply), box, settings, None, Clocks(wall=lambda: 1000.0))
+    follower.parked.run_script = moonraker.run
+    follower.parked.read_reach = lambda: U1_REACH
+    follow(follower, 3)
+    settings.now = IntervalometerSettings(take_pictures=False, park_for_shots=True)
+    follower.follow_once()
+    assert moonraker.scripts[-1] == DISARMING
+    assert not follower.parked.covers_every_due_layer
+
+
+def test_every_three_layers_the_end_frame_replaces_a_park_set_past_the_top() -> None:
+    # After its park at layer 3 the macro sets itself for 6, past a top layer of 5: the End
+    # G-code's call would not park, so on the top layer the end frame is armed in its place.
+    box, moonraker = StandInBox(), StandInMoonraker()
+    every_three = IntervalometerSettings(take_pictures=True, park_for_shots=True, every_n_layers=3)
+    readings = [STANDBY, at(None, NEWER_DISARMED, total=5)] + [
+        at(0, NEWER_DISARMED, total=5),
+        at(1, arming_itself(3, 1, 0, every=3), total=5),
+        at(4, arming_itself(6, 2, 3, every=3, taken=1), total=5),
+        at(5, arming_itself(6, 2, 3, every=3, taken=2), total=5),
+    ]
+    follower = follower_for(readings, box, moonraker, settings=every_three)
+    follow(follower, len(readings))
+    assert moonraker.armed_layers() == ["0", "5"]
+    assert "VARIABLE=park_every VALUE=0" in moonraker.scripts[-1]
+    assert box.occasions == ["layer 0 shot", "layer 3 shot"]
+
+
+def test_with_a_macro_older_than_0_1_0_parking_is_one_at_a_time_and_the_page_says_so() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    follower = follower_for([STANDBY, at(None), at(0)], box, moonraker)
+    follow(follower, 3)
+    assert "park_every" not in moonraker.scripts[0]
+    assert not follower.parked.covers_every_due_layer
+    assert follower.snapshot()["parking"]["macro_arms_itself"] is False

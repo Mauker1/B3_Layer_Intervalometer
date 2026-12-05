@@ -29,9 +29,17 @@ DWELL_MS = "dwell_ms"
 TRAVEL_MM_S = "travel_mm_s"
 SHOT_REQUESTS = "shot_requests"
 PARKED_LAYER = "parked_layer"
+# Since park 0.1.0: the macro arms itself for the next due layer when it parks (`park_every`
+# layers on), as long as the service has acknowledged all but a few of its parks (`shots_taken`).
+PARK_EVERY = "park_every"
+SHOTS_TAKEN = "shots_taken"
+# How many parks the macro makes without the service having acknowledged them before it stops
+# arming itself: a service that stopped costs at most this many parks. Written into the macro's
+# own file too; a test holds the two together.
+PARKS_AHEAD_AT_MOST = 3
 
 # The variables the service sets; the macro declares these and the two it keeps itself.
-SET_BY_THE_SERVICE = (PARK_AT_LAYER, PARK_X, PARK_Y, LIFT_MM, DWELL_MS)
+SET_BY_THE_SERVICE = (PARK_AT_LAYER, PARK_X, PARK_Y, LIFT_MM, DWELL_MS, PARK_EVERY, SHOTS_TAKEN)
 KEPT_BY_THE_MACRO = (SHOT_REQUESTS, PARKED_LAYER)
 # Declared by the macro and no longer set by this service: since plugin 0.0.16 and park 0.0.2 the
 # park goes at the printer's own top speed, the macro's default. Kept declared so that 0.0.14
@@ -39,7 +47,8 @@ KEPT_BY_THE_MACRO = (SHOT_REQUESTS, PARKED_LAYER)
 LEFT_AT_THE_MACROS_DEFAULT = (TRAVEL_MM_S,)
 
 PARK_MACRO_QUERY = (
-    f"gcode_macro%20{PARK_MACRO}={PARK_AT_LAYER},{SHOT_REQUESTS},{PARKED_LAYER}"
+    f"gcode_macro%20{PARK_MACRO}="
+    f"{PARK_AT_LAYER},{SHOT_REQUESTS},{PARKED_LAYER},{PARK_EVERY},{SHOTS_TAKEN}"
 )
 
 DISARMED = -1
@@ -50,15 +59,26 @@ END_LINE = f"{PARK_MACRO} LAYER={{total_layer_count}}"
 
 @dataclass(frozen=True)
 class ParkMacroState:
-    """What the macro holds now: the layer it is armed for, and the parks it has made."""
+    """What the macro holds now: the layer it is armed for, and the parks it has made.
+
+    `park_every` and `shots_taken` are None for a macro older than park 0.1.0, which has neither
+    and parks once per arming.
+    """
 
     park_at_layer: int
     shot_requests: int
     parked_layer: int
+    park_every: int | None = None
+    shots_taken: int | None = None
 
     @property
     def armed(self) -> bool:
         return self.park_at_layer > DISARMED
+
+    @property
+    def arms_itself(self) -> bool:
+        """Whether this macro can arm itself for the next due layer (park 0.1.0 and later)."""
+        return self.park_every is not None and self.shots_taken is not None
 
 
 def park_macro_in(answer: object) -> ParkMacroState | None:
@@ -76,5 +96,9 @@ def park_macro_in(answer: object) -> ParkMacroState | None:
         return None
     parked_layer = whole_number(variables.get(PARKED_LAYER))
     return ParkMacroState(
-        park_at_layer, shot_requests, DISARMED if parked_layer is None else parked_layer
+        park_at_layer,
+        shot_requests,
+        DISARMED if parked_layer is None else parked_layer,
+        whole_number(variables.get(PARK_EVERY)),
+        whole_number(variables.get(SHOTS_TAKEN)),
     )

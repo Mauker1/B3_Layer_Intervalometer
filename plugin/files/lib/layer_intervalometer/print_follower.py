@@ -111,8 +111,9 @@ class PrintFollower:
         reading = self.read_status()
         with self.lock:
             self.reading = reading
-        for parked_due in self.parked.round(reading):
+        for parked_due in self.parked.round(reading, self.settings()):
             self.take(parked_due)
+            self.note_parks_unseen()
             self.save_record()
         if reading.status is not None:
             for event in self.tracker.update(reading.status):
@@ -179,11 +180,21 @@ class PrintFollower:
         self.save_record()
 
     def note(self, decision: ShotDecision, settings: IntervalometerSettings) -> None:
-        """What a decision adds to the record before any shot is taken. Under the lock."""
-        if settings.take_pictures:
+        """What a decision adds to the record before any shot is taken. Under the lock.
+
+        A layer no reading saw costs no frame while the macro arms itself: it parks at that layer
+        all the same, and a park with no picture is counted on its own (`note_parks_unseen`).
+        """
+        if settings.take_pictures and not self.parked.covers_every_due_layer:
             self.record.frames_unseen(decision.frames_unseen)
         elif decision.due is not None:
             self.record.skipped_while_off()
+
+    def note_parks_unseen(self) -> None:
+        unseen = self.parked.take_parks_unseen()
+        if unseen:
+            with self.lock:
+                self.record.parks_unseen(unseen)
 
     def take(self, due: DueShot) -> None:
         # Not under the lock: a shot can take two seconds, or the minimum gap, and the page

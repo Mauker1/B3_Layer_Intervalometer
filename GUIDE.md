@@ -14,11 +14,11 @@ This guide takes you from parts on the bench to a finished video. Where a fact w
 one camera or one printer, it says which. For anything this guide does not cover, the plugin's
 own page has guides for each way of firing, and [DESIGN.md](DESIGN.md) has the full record.
 
-![Four pictures from one print: the empty bed, two layers part way up, and the finished part, each with the head parked at the back](images/cube-frames.jpg)
+![Four pictures from one print: the empty bed, the Christmas tree a third of the way up and two thirds up with its prime tower beside it, and the finished tree with its gold star](images/tree-frames.jpg)
 
-*From one print: the empty bed, two layers on the way, and the finished part. The head moved to the
-back for every picture (section 9). Nikon D7000 on the shutter cable, Snapmaker U1.*
-<!-- PHOTO: swap for frames of the multicolour tree print (2026-12-05) once it is off the card. -->
+*From one print of 449 layers in four colours: the empty bed, two moments on the way, and the
+finished tree. The head moved to the back for every picture (section 9). Nikon D3100 on the shutter
+cable, Snapmaker U1.*
 
 Layer Intervalometer is free, and made in spare time. If it gave you a timelapse you like, you can
 buy me a coffee:
@@ -245,6 +245,9 @@ These are what makes a long timelapse come out right on any camera:
 - **Manual exposure and a fixed white balance**, so the frames do not flicker.
 - **Image review and live view off**, which also saves battery.
 - **Power for the whole print:** a full battery or a mains adapter. With default settings, it's about one shot per layer: a 450-layer print is 450 shots. Keep a spare battery charged.
+- **JPEG, or raw and JPEG together.** The video tool and ffmpeg read JPEG; a browser cannot open
+  raw files (NEF, CR2, ARW and the like). If you shoot raw only, convert the pictures first
+  (section 10).
 - **A card with room**, and its write lock off.
 - **Auto power off as long as it goes.** On a Nikon D7000 the cable's focus line wakes the camera even after hours idle.
 - **Steady light:** a lamp beats a window, whose light changes over a long print.
@@ -348,7 +351,8 @@ With parking on, the head lifts a little, moves out of the camera's way, holds s
 picture and goes back, at each layer picture. It needs three things, once:
 
 1. **The park macro:** install **layer-intervalometer-park** (or answer yes in the standalone
-   installer). It restarts Klipper once.
+   installer). It restarts Klipper once. Use 0.1.0 or newer: with an older one the shortest
+   layers, a few seconds each, can pass without their picture, and the plan card says so.
 2. **One line in the slicer's printer settings**, in **Timelapse G-code** (Snapmaker Orca and
    Orca Slicer have the field):
 
@@ -392,7 +396,11 @@ The pictures are on the camera's card (or the phone). Copy them to a computer, i
 **[The video tool](https://mauker1.github.io/B3_Layer_Intervalometer/)** is a web page that makes the video on your own computer: nothing is uploaded, the pictures never leave it.
 
 1. Drop the folder of pictures on the page, or choose them. It puts them in the order they were
-   taken and sets aside raw files and anything else it cannot open, saying which.
+   taken and sets aside anything it cannot open, saying which.
+
+   **Raw files (NEF, CR2, ARW and the like) are set aside:** no browser can open them. Shoot JPEG
+   (or raw and JPEG together) and use the JPEGs, or convert the raw files to JPEG first, with your
+   camera maker's own software or a raw converter such as darktable or RawTherapee.
 2. Choose the frames a second, 1080p or 4K, and how long the last picture (the finished print)
    stays on screen. The page says how long the video will be before it makes it.
 3. **Make the video**, watch it on the page, and **Download** the MP4.
@@ -465,8 +473,9 @@ ffmpeg -framerate 30 -pattern_type glob -i '*.JPG' -vf "scale=1920:-2,format=yuv
 **Missed shots**
 
 - The recent prints card gives each miss its reason: no box, the box did not answer, no phone
-  connected, or a layer that came and went between two looks (a gap setting longer than a
-  layer takes).
+  connected, a layer that came and went between two looks (a gap setting longer than a layer
+  takes), or, with parking, the head parked and came back between two looks (the printer was too
+  busy to be asked in time).
 
 ## 12. Tested hardware
 
