@@ -5,6 +5,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Changelog: Layer Intervalometer, camera on USB
 
+## 0.1.1
+
+**The project is called Layer Intervalometer now, without the B3.** The package's source and
+licence links point at its new repository, https://github.com/Mauker1/Layer_Intervalometer; the
+old ones still work, GitHub forwards them. Nothing else changed.
+
 ## 0.1.0
 
 The first release: the companion that lets the Layer Intervalometer plugin fire a camera plugged

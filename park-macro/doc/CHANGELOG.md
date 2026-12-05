@@ -1,5 +1,11 @@
 # Changelog: Layer Intervalometer, park the head
 
+## 0.1.1
+
+**The project is called Layer Intervalometer now, without the B3.** The package's source and
+licence links point at its new repository, https://github.com/Mauker1/Layer_Intervalometer; the
+old ones still work, GitHub forwards them. Nothing else changed.
+
 ## 0.1.0
 
 The first release: the `LI_PARK_SHOT` macro that moves the head out of the camera's way for a

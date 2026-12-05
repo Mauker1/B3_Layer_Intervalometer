@@ -1783,7 +1783,7 @@ ends with the gate run and a statement of which checks actually ran.
 
 Made on 2026-11-16:
 
-- **The name:** Layer Intervalometer, plugin `layer-intervalometer`, repo `B3_Layer_Intervalometer`.
+- **The name:** Layer Intervalometer, plugin `layer-intervalometer`, repo `Layer_Intervalometer` (named `B3_Layer_Intervalometer` until 0.1.1; GitHub redirects the old repo links, and a page in `Mauker1.github.io` forwards the old video tool address).
 - **The service port:** 8096, to be changed if it turns out to clash with a plugin in a repo that
   was not in view.
 - **The repo:** on the maintainer's own GitHub account. It started private and was published in

@@ -26,7 +26,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RELEASE_TAG="${1:?usage: scripts/build_release.sh plugin-<name>-v<version> [out-dir]}"
 OUT_DIR="${2:-$REPO_ROOT/dist/release}"
 B3_BUILDER="${B3_BUILDER:-$HOME/.b3-builder/node_modules/.bin/b3-builder}"
-ATOM_REPO="Mauker1/B3_Layer_Intervalometer"
+ATOM_REPO="Mauker1/Layer_Intervalometer"
 PLUGIN_NAME="layer-intervalometer"
 
 cd "$REPO_ROOT"

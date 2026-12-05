@@ -7,7 +7,7 @@
 // Where the tool is published. A browser makes videos only on an https page or on the computer's
 // own (localhost): the same page served from a printer, over plain http, has no encoder
 // (measured in Chrome, 2026-12-05), so that is where to send someone who opened it there.
-export const PUBLISHED_TOOL_ADDRESS = 'https://mauker1.github.io/B3_Layer_Intervalometer/'
+export const PUBLISHED_TOOL_ADDRESS = 'https://mauker1.github.io/Layer_Intervalometer/'
 
 /** Null when the page can make videos, otherwise what stops it and what to do instead. */
 export function cannotEncodeSentence(isSecurePage, hasEncoder) {

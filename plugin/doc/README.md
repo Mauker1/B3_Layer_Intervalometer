@@ -162,4 +162,4 @@ camera by shutter cable, then by other means. Bluetooth to a phone works today.
 ## Use at your own risk
 
 To the extent the law allows, this plugin is provided as is, without warranty; see sections 15 and
-16 of the [licence](https://github.com/Mauker1/B3_Layer_Intervalometer/blob/main/LICENSE).
+16 of the [licence](https://github.com/Mauker1/Layer_Intervalometer/blob/main/LICENSE).

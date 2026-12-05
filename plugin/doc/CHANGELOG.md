@@ -5,6 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Changelog
 
+## 0.1.1
+
+**The project is called Layer Intervalometer now, without the B3.** Its repository moved to
+https://github.com/Mauker1/Layer_Intervalometer, and the video tool to
+https://mauker1.github.io/Layer_Intervalometer/. The page's "Make the video" link and the source
+and licence links point there. Links to the old addresses still work: GitHub forwards the
+repository's, and the old video tool address forwards to the new one. Nothing else changed.
+
 ## 0.1.0
 
 The first release. Layer Intervalometer makes your own camera take the timelapse of a print: at

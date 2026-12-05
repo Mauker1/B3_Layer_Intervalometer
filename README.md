@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 
-# B3 Layer Intervalometer
+# Layer Intervalometer
 
 Your own camera takes the timelapse of a 3D print: once per layer, the printer tells a small box
 on a USB cable, and the box presses the camera's shutter. By cable, by infrared, by a servo on the
@@ -88,7 +88,7 @@ GUIDE.md                the user guide: build the box, install, use, make the vi
 ```sh
 npm install --prefix ~/.b3-builder github:Bespok3d/b3-builder
 ~/.b3-builder/node_modules/.bin/b3-builder build \
-  --source ./plugin --out dist --atom-repo Mauker1/B3_Layer_Intervalometer
+  --source ./plugin --out dist --atom-repo Mauker1/Layer_Intervalometer
 ```
 
 Install it for testing by dragging the resulting `.b3` onto the Bespok3d desktop app window. Nothing

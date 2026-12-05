@@ -35,7 +35,7 @@ Clone with the submodule. `lib_bespok3d` (public) carries the shared gate helper
 this repo checks out green without it:
 
 ```sh
-git clone --recurse-submodules https://github.com/Mauker1/B3_Layer_Intervalometer.git
+git clone --recurse-submodules https://github.com/Mauker1/Layer_Intervalometer.git
 ```
 
 Already cloned without it? Run this once from the repo root:
@@ -159,7 +159,7 @@ above it.
 ```sh
 npm install --prefix ~/.b3-builder github:Bespok3d/b3-builder
 ~/.b3-builder/node_modules/.bin/b3-builder build \
-  --source ./plugin --out dist --atom-repo Mauker1/B3_Layer_Intervalometer
+  --source ./plugin --out dist --atom-repo Mauker1/Layer_Intervalometer
 ```
 
 No `--bake` is needed while the plugin has no Python dependencies. The USB camera companion has
@@ -167,7 +167,7 @@ one (gphoto2, `usb-camera/requirements.txt`) and is built with it:
 
 ```sh
 ~/.b3-builder/node_modules/.bin/b3-builder build \
-  --source ./usb-camera --out dist --atom-repo Mauker1/B3_Layer_Intervalometer --bake
+  --source ./usb-camera --out dist --atom-repo Mauker1/Layer_Intervalometer --bake
 ```
 
 It needs b3-builder with `manylinux_2_28` for a plugin's own venv (its PR #2, on `dev` since
