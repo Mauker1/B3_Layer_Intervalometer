@@ -44,7 +44,7 @@ jobs:
       BUILDER_COMMIT: 8af65e2a6fcc3b7a9222c8036c3ae0ba5564ee49
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         # No submodules: a release stands up without the shared tooling. (lib_bespok3d was private
         # when this was written and is public now.)
 
@@ -65,11 +65,11 @@ jobs:
           fi
 
       # The box firmware zip is bytecode for the board's MicroPython 1.29 (firmware/README.md).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 

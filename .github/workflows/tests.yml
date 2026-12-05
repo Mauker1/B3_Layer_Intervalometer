@@ -25,11 +25,11 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         # No submodules, as in release.yml.
 
       # The printer runs 3.11, and run.sh refuses any other interpreter.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -63,7 +63,7 @@ jobs:
         run: python -m pytest --rootdir . -q --timeout 60 --timeout-method thread tests
 
       # The video tool's tests (video-tool/README.md): node's own runner, no npm packages.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
 
