@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: release
+
+# Publish one package of this repo as a GitHub release, from its version tag (his calls,
+# 2026-12-05: one tag per package; GitHub Releases only for now, the Bespok3d store later):
+#
+#   plugin-layer-intervalometer-v<x>       the plugin's .b3, the standalone tarball, the box firmware
+#   plugin-layer-intervalometer-park-v<x>  the park macro's .b3
+#   plugin-layer-intervalometer-usb-v<x>   the USB camera companion's .b3, gphoto2 baked in
+#
+# What gets built is scripts/build_release.sh, which runs the same on a laptop: what this file adds
+# is the tests first, the signing key, and the upload. It calls the b3-builder CLI rather than its
+# Action: the Action at any commit with the USB companion's manylinux_2_28 bake (PR #2, on dev) is
+# the prepared-release pipeline built for registering atoms in the store, which this repo does not
+# do yet. When it does, the store step comes in beside this one, as in Print Scheduler.
+on:
+  push:
+    tags:
+      # A release is published by a version tag and by nothing else. scripts/tag_version_guard.sh
+      # refuses a tag naming a package this repo does not hold, or a number its manifest does not
+      # declare, so the tag cannot lie about what it publishes.
+      - 'plugin-*-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The same tests a pull request runs, against the tagged commit, before anything is built.
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the release and upload its files
+    env:
+      # b3-builder on dev at 2026-12-03: PR #2 (a plugin's venv takes manylinux_2_28 wheels) and the
+      # changelog fix after it. Pinned to a commit because this job holds the signing key: whoever
+      # can push to the builder must not be able to change what a release run executes. Moves to a
+      # main commit once dev is merged into main.
+      BUILDER_COMMIT: 8af65e2a6fcc3b7a9222c8036c3ae0ba5564ee49
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        # No submodules: a release stands up without the shared tooling. (lib_bespok3d was private
+        # when this was written and is public now.)
+
+      # The Run workflow button stays usable: this step, not a job level `if`, is what decides. A
+      # manual run against a release tag that has no release yet publishes it; a manual run against
+      # a branch is refused here, loudly, instead of skipping the job and reporting success.
+      - name: Refuse a ref that is not a plugin release tag
+        run: sh scripts/tag_version_guard.sh "$RELEASE_TAG"
+
+      - name: Refuse to publish unsigned
+        env:
+          SIGNING_KEY_IS_SET: ${{ secrets.REGISTRY_SIGNING_KEY != '' }}
+        run: |
+          if [ "$SIGNING_KEY_IS_SET" != true ]; then
+            echo "The repo secret REGISTRY_SIGNING_KEY is not set: add the publisher key's armored" \
+                 "private half (the one Print Scheduler signs with) before releasing." >&2
+            exit 1
+          fi
+
+      # The box firmware zip is bytecode for the board's MicroPython 1.29 (firmware/README.md).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the builder and mpy-cross
+        run: |
+          npm install --prefix "$RUNNER_TEMP/b3-builder" "github:Bespok3d/b3-builder#$BUILDER_COMMIT"
+          python -m pip install --quiet "mpy-cross==1.29.0"
+
+      - name: Build what the tag publishes
+        env:
+          B3_BUILDER: ${{ runner.temp }}/b3-builder/node_modules/.bin/b3-builder
+          # The builder reads the key from here, never from its arguments (b3-builder's
+          # src/cli/signing-key.ts); it stamps the key's fingerprint as each package's publisher.
+          B3D_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+        run: bash scripts/build_release.sh "$RELEASE_TAG" "$RUNNER_TEMP/release"
+
+      # Only the plugin's own release is marked latest, so the repo's Releases page always opens on
+      # it: that page is what the fund post and the guide link to. `gh release create` refuses a tag
+      # that already has a release, so a run can never overwrite what was published.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          latest=false
+          case "$RELEASE_TAG" in
+              plugin-layer-intervalometer-v*) latest=true ;;
+          esac
+          shopt -s nullglob
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$RELEASE_TAG" --notes-file release-notes.md --latest="$latest" \
+              ./*.b3 ./*.tar.gz ./*.zip

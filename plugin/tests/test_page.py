@@ -1,0 +1,385 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Cheap assertions on the rendered page, standing in for a browser the gate does not have."""
+
+from __future__ import annotations
+
+import re
+
+import layer_intervalometer
+from layer_intervalometer.page_prints_view import VIDEO_TOOL_ADDRESS
+from layer_intervalometer.setting_checks import INFRARED_CODES, OUTPUT_KINDS
+from layer_intervalometer.settings import IntervalometerSettings
+
+# An attribute that makes the browser fetch or navigate, holding a path that starts at the site's
+# root. Matched as a property of the page rather than as the string it happens to be today.
+ABSOLUTE_PATH_PATTERN = re.compile(r"""(?:href|src|action)\s*=\s*["']/""")
+ELEMENT_ID_PATTERN = re.compile(r'\bid="([^"]+)"')
+# What the browser loads by itself: an element's src, or a <link> (a stylesheet, an icon). A plain
+# link to another site loads nothing until it is followed, so it is not counted (0.0.28).
+FETCHED_FROM_ELSEWHERE_PATTERN = re.compile(
+    r"""(?:\bsrc|<link\b[^>]*\bhref)\s*=\s*["'](?:https?:)?//"""
+)
+
+
+# Kept with the settings since 0.0.12 but answered on the page, not typed into a field.
+ACKNOWLEDGEMENTS = {"camera_confirmed_on_port", "misses_acknowledged_for"}
+GUIDE_TITLES_PATTERN = re.compile(r'"([a-z-]+)": "[A-Z][^"]+"')
+
+
+def button_tag(page: str, button_id: str) -> str:
+    """The opening tag of one button, whatever order its attributes come in."""
+    found = re.search(rf'<button id="{button_id}"[^>]*>', page)
+    assert found is not None, button_id
+    return found.group(0)
+
+
+def test_the_page_emits_no_absolute_path_of_its_own() -> None:
+    # nginx publishes the plugin under a prefix the service is never told about. An absolute path
+    # sends the reader to the printer's dashboard, and it tests perfectly against the service port.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert ABSOLUTE_PATH_PATTERN.search(page) is None
+
+
+def test_the_page_states_the_version_it_was_given() -> None:
+    assert "Version 9.8.7 " in layer_intervalometer.render_status_page("9.8.7")
+
+
+def test_the_version_cannot_carry_markup_into_the_page() -> None:
+    # The page carries a script of its own now, so the test looks where the version goes.
+    page = layer_intervalometer.render_status_page("<script>")
+    assert "Version <script>" not in page
+    assert "Version &lt;script&gt; " in page
+
+
+def test_the_page_says_plainly_what_it_does_and_that_it_starts_off() -> None:
+    # Since 0.0.7 nothing fires during a print until Take pictures is switched on (your call,
+    # 2026-11-25). Someone updating from 0.0.6 has to be able to read why it stopped.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert layer_intervalometer.WHAT_IT_DOES in page
+    assert "It starts switched off." in layer_intervalometer.WHAT_IT_DOES
+
+
+def test_the_page_has_a_field_for_every_setting() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    # One field per setting, its id the setting's name with dashes: the script reads them by that.
+    for setting in set(IntervalometerSettings().as_report()) - ACKNOWLEDGEMENTS:
+        field_id = setting.replace("_", "-")
+        assert f'id="{field_id}"' in page, field_id
+
+
+def test_the_timer_is_started_and_stopped_relatively_as_json() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'fetch("./timer/" + action' in page
+    assert 'id="timer-start"' in page
+    assert button_tag(page, "timer-stop").endswith(" disabled>")
+
+
+def test_the_settings_are_read_and_posted_relatively_as_json_and_never_by_a_form() -> None:
+    # No form element: nothing the browser could submit on its own, only the script's JSON post.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'fetch("./settings"' in page
+    assert "body: JSON.stringify(posted)" in page
+    assert "<form" not in page
+
+
+def test_each_save_posts_only_its_own_settings() -> None:
+    # 0.0.10: the plan and the timer save apart, so a change waiting in one card survives a save
+    # of the other; the header switch posts Take pictures alone, the moment it is flipped.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert "saveSettings(PLAN_SETTINGS, " in page
+    assert "saveSettings(TIMER_SETTINGS, " in page
+    assert "postSettings({ take_pictures: wanted })" in page
+    assert 'picturesSwitch.addEventListener("change", switchPictures)' in page
+
+
+def test_the_plan_and_the_timer_settings_together_are_every_setting_but_the_switch() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    named = set(re.findall(r'"([a-z_]+)"', page.split("var PLAN_SETTINGS = [")[1].split("];")[0]))
+    named |= set(re.findall(r'"([a-z_]+)"', page.split("var TIMER_SETTINGS = [")[1].split("];")[0]))
+    outputs_table = page.split("var OUTPUT_SETTINGS = [")[1].split("];")[0]
+    named |= set(re.findall(r'"([a-z_]+)"', outputs_table))
+    assert named == set(IntervalometerSettings().as_report()) - {"take_pictures"} - ACKNOWLEDGEMENTS
+
+
+def test_the_save_buttons_and_the_switch_start_disabled_until_the_settings_are_read() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert button_tag(page, "save-settings").endswith(" disabled>")
+    assert button_tag(page, "save-timer-settings").endswith(" disabled>")
+    assert button_tag(page, "save-outputs").endswith(" disabled>")
+    assert '<input id="take-pictures" type="checkbox" disabled>' in page
+
+
+def test_the_page_has_a_place_for_the_print_and_its_shots() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'id="print-state"' in page
+    assert 'id="prints"' in page
+    assert "showPrint(status);" in page
+
+
+def test_the_page_asks_for_the_status_relatively() -> None:
+    assert 'fetch("./status"' in layer_intervalometer.render_status_page("0.0.0")
+
+
+def test_what_the_page_fetches_is_written_as_text_never_as_markup() -> None:
+    # A serial device's name is whatever its maker chose; it must not add anything to the page.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert "innerHTML" not in page
+    assert "insertAdjacentHTML" not in page
+    assert "document.write" not in page
+
+
+def test_the_test_shot_is_posted_relatively_as_json() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'fetch("./test-shot"' in page
+    assert 'method: "POST"' in page
+    assert '"Content-Type": "application/json"' in page
+
+
+def test_the_test_shot_button_starts_disabled_until_a_box_is_found() -> None:
+    # Enabled by the script from /status only; a page that has not heard from the service yet
+    # offers nothing to press.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert button_tag(page, "test-shot").endswith(" disabled>")
+
+
+def test_every_element_id_is_used_once() -> None:
+    # The phone and the wide layouts are one page reflowed, never two copies: the script finds
+    # each element by its id, and a second element with the same id would never be filled.
+    ids = ELEMENT_ID_PATTERN.findall(layer_intervalometer.render_status_page("0.0.0"))
+    assert len(ids) == len(set(ids))
+
+
+def test_the_page_loads_nothing_from_anywhere_else() -> None:
+    # The printer serves the page on a LAN that may have no internet: fonts and scripts are its own.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert FETCHED_FROM_ELSEWHERE_PATTERN.search(page) is None
+    assert "@import" not in page
+
+
+def test_the_guard_still_catches_a_script_or_a_stylesheet_from_elsewhere() -> None:
+    # Narrowed in 0.0.28 to leave plain links alone; what it is for must still fail it.
+    assert FETCHED_FROM_ELSEWHERE_PATTERN.search('<script src="https://cdn.example/x.js">')
+    stylesheet_from_elsewhere = '<link rel="stylesheet" href="//cdn.example/x.css">'
+    assert FETCHED_FROM_ELSEWHERE_PATTERN.search(stylesheet_from_elsewhere)
+    assert FETCHED_FROM_ELSEWHERE_PATTERN.search('<a href="https://example.org/">') is None
+
+
+def test_the_recent_prints_card_links_to_the_video_tool_in_a_new_tab() -> None:
+    # 0.0.28: the tool cannot run from the printer's own http page, so the page links to where it
+    # is published, and the printer's page stays open behind it.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    link = re.search(r'<a id="video-tool-link"[^>]*>', page)
+    assert link is not None
+    assert f'href="{VIDEO_TOOL_ADDRESS}"' in link.group(0)
+    assert 'target="_blank"' in link.group(0)
+    assert 'rel="noopener"' in link.group(0)
+    assert VIDEO_TOOL_ADDRESS.startswith("https://")
+
+
+def test_the_page_has_a_phone_layout_and_folds_that_open_on_a_wide_screen() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    assert "@media (max-width: 759px)" in page
+    assert 'window.matchMedia("(min-width: 760px)")' in page
+    assert page.count('class="card fold ') == 4
+
+
+def test_the_infrared_lights_still_sending_answer_has_words() -> None:
+    assert '"still-sending": ' in layer_intervalometer.render_status_page("0.0.0")
+
+
+def test_a_box_whose_program_stopped_is_said_plainly_with_what_to_do() -> None:
+    # On his U1 (2026-11-30) the bench XIAO stopped at its prompt overnight and the page said only
+    # "A device answered, but not as a box." Unplugging it brought it back.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '"box-at-prompt": "The box\'s program has stopped' in page
+    assert 'if (box.state === "box-at-prompt") {' in page
+    assert "Unplug the box from the printer and plug it " in page
+
+
+def test_a_box_whose_radio_did_not_start_says_the_other_outputs_still_fire() -> None:
+    # Box firmware 0.5.1: on his U1 (2026-12-02) the radio would not start and the program ended,
+    # taking the cable and the light with it. The box now goes on and says `not-started`.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'if (radio.bluetooth === "not-started") {' in page
+    # Since 0.0.26 the line names no outputs: a box can have a servo as well.
+    assert "Its other outputs still " in page
+    assert "The cable and the infrared " not in page
+    assert '"radio-not-started": ' in page
+
+
+def test_a_box_whose_radio_is_still_starting_says_so() -> None:
+    # Box firmware 0.5.2 switches its radio on a few seconds after it starts.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'if (radio.bluetooth === "starting") {' in page
+    assert '"radio-starting": ' in page
+
+
+def test_an_output_that_raised_on_the_box_is_worded_with_the_error() -> None:
+    # Box firmware 0.4.1 answers an output that raised as `error-<name>`.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'var FAILED_RESULT_PREFIX = "error-";' in page
+    assert "outputResultWords(outputs[output])" in page
+    assert "outputResultWords(output[1])" in page
+
+
+def test_the_print_card_keeps_the_last_prints_counts_once_it_is_over() -> None:
+    # On his U1 (0.0.10, 2026-11-29) the card emptied as the printer said complete, before the
+    # picture at the end was counted. The newest print's counts now stay until the next print.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert "var followed = newestFollowed(status);" in page
+    assert '"Last print"' in page
+    assert "return newest && !newest.ended ? newest : null;" not in page
+
+
+def test_a_card_with_unsaved_changes_says_so_and_leaving_asks_first() -> None:
+    # On his U1 (2026-11-29) a typed timer change was lost on a reload with nothing saying it had
+    # not been saved. Each card now compares its fields with what the service last said.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'var UNSAVED_TEXT = "Not saved yet.";' in page
+    assert 'markUnsaved("settings-result", PLAN_SETTINGS);' in page
+    assert 'markUnsaved("timer-settings-result", TIMER_SETTINGS);' in page
+    assert 'window.addEventListener("beforeunload"' in page
+
+
+def test_the_next_step_card_starts_hidden_and_keeps_its_answers_on_the_printer() -> None:
+    # His calls, 2026-11-29: the card shows only the first thing left, and nothing when all is
+    # well; "Yes, it did" is kept for the box it was given on, "OK, got it" for that print.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<section id="next-card" class="card next" hidden>' in page
+    assert "acknowledge({ camera_confirmed_on_port: lastStatus.box.port });" in page
+    assert "acknowledge({ misses_acknowledged_for: pendingAcknowledgement });" in page
+    assert ".cards:has(> .next[hidden]) > .plan { grid-column: span 12; }" in page
+
+
+def test_an_output_that_did_not_send_holds_nothing_up() -> None:
+    # The page cannot know which camera is used: any output that sent is enough to ask the
+    # question, as any output that sent makes a shot count in the record.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert "if (!lastTestShot || !anySent(lastTestShot.outputs)) {" in page
+    assert "Take pictures" not in page.split("function setupStep(box) {")[1].split("function ")[0]
+
+
+def test_every_guide_a_link_can_ask_for_is_on_the_page() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    titles_block = page.split("var GUIDE_TITLES = {")[1].split("};")[0]
+    names = GUIDE_TITLES_PATTERN.findall(titles_block)
+    assert len(names) == 8  # the servo's since 0.0.26
+    for name in names:
+        assert f'<details id="guide-{name}" class="guide-section">' in page, name
+
+
+def test_the_guides_start_folded_and_say_how_to_get_layer_numbers() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<details id="guides" class="card guide">' in page
+    assert "SET_PRINT_STATS_INFO CURRENT_LAYER={layer_num + 1}" in page
+
+
+def test_no_two_functions_or_tables_of_the_page_script_share_a_name() -> None:
+    # 0.0.12: the Next step card's own missedText replaced the print view's table of the same
+    # name in the one shared scope, and the card stopped moving on. Every declaration is unique.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    script = page.split("<script>")[1]
+    # Underscores included (0.0.20): OUTPUT_GUIDES and OUTPUT_LABELS are two names, not one.
+    declared = re.findall(r"^  (?:function|var) ([A-Za-z_]+)", script, flags=re.MULTILINE)
+    assert len(declared) == len(set(declared)), sorted(
+        name for name in set(declared) if declared.count(name) > 1
+    )
+
+
+def test_forgetting_phones_is_posted_relatively_and_asks_twice() -> None:
+    # 0.0.13: it cannot be undone from here, so the first press only arms it for a few seconds.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'fetch("./box/forget-phones", {' in page
+    assert button_tag(page, "forget-phones").endswith(" disabled>")
+    assert "if (Date.now() > forgetArmedUntil) {" in page
+
+
+def test_going_through_setup_again_scrolls_up_to_the_next_step_card() -> None:
+    # His ask on 0.0.12: the card it brings back sits far above the button.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert 'document.getElementById("next-card").scrollIntoView(' in page
+
+
+def test_the_box_card_chooses_the_outputs_and_orders_the_codes() -> None:
+    # 0.0.20, his calls of 2026-12-02: switches per kind, codes dragged or given a place by number.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<div id="outputs-off" class="switch-rows"><span id="outputs-on"' in page
+    assert '<ol id="infrared-codes" class="rows codes"></ol>' in page
+    assert button_tag(page, "save-outputs").endswith(" disabled>")
+    assert 'var OUTPUT_SETTINGS = ["outputs_off", "outputs_on", "infrared_codes"];' in page
+    # 0.0.26, his call of 2026-12-03: the servo has its own switch, off until ticked.
+    assert '<span id="outputs-on" class="switch-group"></span></div>' in page
+    assert 'var OPT_IN_KINDS = [["servo", "Servo"]];' in page
+    assert "row.draggable = true;" in page
+    assert 'place.type = "number";' in page
+    assert 'codeList.addEventListener("dragover", dragOverCodes);' in page
+
+
+def test_the_codes_the_page_offers_are_the_ones_the_settings_take() -> None:
+    page = layer_intervalometer.render_status_page("0.0.0")
+    codes_table = page.split("var INFRARED_CODES = [")[1].split("];")[0]
+    offered = re.findall(r'\["([a-z]+)", "', codes_table)
+    assert tuple(offered) == INFRARED_CODES
+    kinds = re.findall(r'\["([a-z]+)", "', page.split("var OUTPUT_KINDS = [")[1].split("];")[0])
+    assert tuple(kinds) == OUTPUT_KINDS
+
+
+def test_the_outputs_card_is_drawn_before_the_saving_script_reads_it() -> None:
+    # The saving script's listeners run where they stand and read OUTPUT_SETTINGS.
+    script = layer_intervalometer.render_status_page("0.0.0").split("<script>")[1]
+    assert script.index("var OUTPUT_SETTINGS") < script.index("var savedSettings")
+    assert script.index("var INFRARED_CODES") < script.index("var OUTPUT_SETTINGS")
+
+
+def test_the_infrared_codes_fold_under_their_firing_order() -> None:
+    # 0.0.21, his asks of 2026-12-02: folded, titled by what the list is, no notes on the rows.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    after_title = page.split('<details class="more"><summary>Infrared firing order')[1]
+    fold = after_title.split("</details>")[0]
+    assert '<span id="infrared-order" class="hint"></span></summary>' in fold
+    assert '<ol id="infrared-codes" class="rows codes"></ol>' in fold
+    assert "not yet tried on a camera" not in page
+    assert 'setText("infrared-order", sent.length ? sent.join(", ") : "none");' in page
+
+
+def test_the_usb_camera_hides_its_radio_and_folds_the_outputs() -> None:
+    # 0.0.21: no radio. 0.0.22: the choice of outputs does not reach it, but stays reachable for a
+    # box: folded, never hidden (his report, 2026-12-02).
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<div id="radio-part">' in page
+    assert 'document.getElementById("radio-part").hidden = isUsbCamera(box);' in page
+    assert '<details id="outputs-fold" class="more" open><summary>What fires on each shot' in page
+    assert 'document.getElementById("outputs-fold").open = !forCamera;' in page
+    assert 'getElementById("outputs-part").hidden' not in page
+    assert 'var COMPANION_BOARD = "usb-camera";' in page
+
+
+def test_the_two_output_folds_are_side_by_side_not_nested() -> None:
+    # 0.0.23, his call of 2026-12-02: the firing order is not inside "What fires on each shot".
+    page = layer_intervalometer.render_status_page("0.0.0")
+    part = page.split('<div id="outputs-part" class="outputs-part">')[1].split("\n  </div>\n")[0]
+    switches_fold = part.split("<details")[1]
+    assert "Infrared firing order" not in switches_fold
+    assert part.count("<details") == part.count("</details>") == 2
+    assert part.index("</details>") < part.index("Infrared firing order")
+
+
+def test_the_box_card_says_what_faults_the_box_got_past() -> None:
+    # 0.0.27, box firmware 0.6.1: in place of reading faults.txt off the box with mpremote.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<p id="box-faults" class="hint"></p>' in page
+    assert 'setText("box-faults", faultsText(box));' in page
+    assert '"No faults since the box started."' in page
+
+
+def test_the_box_faults_card_shows_each_traceback_as_text() -> None:
+    # 0.0.27: a traceback is whatever the box wrote, so it never becomes markup.
+    page = layer_intervalometer.render_status_page("0.0.0")
+    assert '<details id="faults-card" class="card guide">' in page
+    assert "trace.textContent = fault.trace;" in page
+    assert "innerHTML" not in page
+    assert 'fetch("./box/faults", ' in page
+    assert 'fetch("./box/faults/ask", {' in page
+    assert button_tag(page, "ask-faults") == '<button id="ask-faults" class="btn" type="button">'

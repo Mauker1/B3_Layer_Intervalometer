@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+
+import { picturesInShootingOrder } from '../shooting_order.mjs'
+
+function named(...fileNames) {
+  return fileNames.map((name) => ({ name }))
+}
+
+function orderOf(result) {
+  return result.pictures.map((picture) => picture.name)
+}
+
+test('a camera\'s numbered pictures come out in the order they were taken', () => {
+  const result = picturesInShootingOrder(named('DSC_0010.JPG', 'DSC_0002.JPG', 'DSC_0009.JPG'))
+
+  assert.deepEqual(orderOf(result), ['DSC_0002.JPG', 'DSC_0009.JPG', 'DSC_0010.JPG'])
+})
+
+test('numbers without padding are read as numbers, not as text', () => {
+  const result = picturesInShootingOrder(named('IMG_10.jpg', 'IMG_9.jpg', 'IMG_100.jpg'))
+
+  assert.deepEqual(orderOf(result), ['IMG_9.jpg', 'IMG_10.jpg', 'IMG_100.jpg'])
+})
+
+test('JPEG, PNG and WebP are pictures, in either letter case', () => {
+  const result = picturesInShootingOrder(named('a1.JPG', 'a2.jpeg', 'a3.png', 'a4.WEBP'))
+
+  assert.equal(result.pictures.length, 4)
+  assert.deepEqual(result.setAside, [])
+})
+
+test('a raw file beside its JPEG is set aside with what to do about it', () => {
+  const result = picturesInShootingOrder(named('DSC_0001.JPG', 'DSC_0001.NEF'))
+
+  assert.deepEqual(orderOf(result), ['DSC_0001.JPG'])
+  assert.equal(result.setAside.length, 1)
+  assert.match(result.setAside[0].reason, /Nikon raw/)
+})
+
+test('an iPhone picture is named as one, with the setting that avoids it', () => {
+  const [setAside] = picturesInShootingOrder(named('IMG_0001.HEIC')).setAside
+
+  assert.match(setAside.reason, /Most Compatible/)
+})
+
+test('hidden files a Mac leaves behind are not reported as pictures set aside', () => {
+  const result = picturesInShootingOrder(named('.DS_Store', '._DSC_0001.JPG', 'DSC_0001.JPG'))
+
+  assert.deepEqual(result.setAside, [])
+})

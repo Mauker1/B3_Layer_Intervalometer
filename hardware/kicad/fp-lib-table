@@ -1,0 +1,3 @@
+(fp_lib_table
+  (lib (name "LayerIntervalometer")(type "KiCad")(uri "${KIPRJMOD}/LayerIntervalometer.pretty")(options "")(descr "Layer Intervalometer"))
+)

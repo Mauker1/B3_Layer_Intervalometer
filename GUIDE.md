@@ -1,0 +1,495 @@
+<!--
+SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# Layer Intervalometer: user guide
+
+Layer Intervalometer makes your own camera take the timelapse of a 3D print. The printer tells a
+small box when a layer is done, and the box presses the camera's shutter: by cable, by infrared,
+by a servo on the shutter button, or through a phone over Bluetooth. A camera on the printer's
+USB works too, with no box at all.
+
+This guide takes you from parts on the bench to a finished video. Where a fact was measured on
+one camera or one printer, it says which. For anything this guide does not cover, the plugin's
+own page has guides for each way of firing, and [DESIGN.md](DESIGN.md) has the full record.
+
+![Four pictures from one print: the empty bed, two layers part way up, and the finished part, each with the head parked at the back](images/cube-frames.jpg)
+
+*From one print: the empty bed, two layers on the way, and the finished part. The head moved to the
+back for every picture (section 9). Nikon D7000 on the shutter cable, Snapmaker U1.*
+<!-- PHOTO: swap for frames of the multicolour tree print (2026-12-05) once it is off the card. -->
+
+Layer Intervalometer is free, and made in spare time. If it gave you a timelapse you like, you can
+buy me a coffee:
+
+[![Support Layer Intervalometer on Ko-fi](video-tool/kofi-button.svg)](https://ko-fi.com/A623L7G)
+
+## Contents
+
+1. [What it does](#1-what-it-does)
+2. [What you need](#2-what-you-need)
+3. [Build the box](#3-build-the-box)
+4. [Put the firmware on the box](#4-put-the-firmware-on-the-box)
+5. [Install the plugin](#5-install-the-plugin)
+6. [Set up your camera](#6-set-up-your-camera)
+7. [Each way of firing](#7-each-way-of-firing)
+8. [Use it](#8-use-it)
+9. [Move the head out of the way (parked pictures)](#9-move-the-head-out-of-the-way-parked-pictures)
+10. [Make the video](#10-make-the-video)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Tested hardware](#12-tested-hardware)
+13. [Support the project](#13-support-the-project)
+
+## 1. What it does
+
+- **One picture per layer**, every N layers, every few seconds, or as many as a video of the
+  length you choose needs. Plus the empty bed at the start and the finished print at the end.
+- **Parked pictures:** the head can move out of the way for each picture, so every frame shows
+  the part and not the nozzle on top of it.
+- **A free-running timer**, started and stopped from the page, for timelapses of anything at the
+  bench, printing or not.
+- **A record of every print:** the shots asked for, sent and missed, each miss with its reason.
+- **Two parts:** the **plugin** runs on the printer and follows the print; the **box** is a small
+  board on a USB cable that fires the camera. They share a few lines of text over USB, nothing
+  more.
+- **Safe by design:** the plugin reads the print's progress and never sends the printer a command, except, when parked pictures are on, the values of its own park macro. It never opens one of the printer's own serial links. With no box plugged in it does nothing.
+
+![How the parts fit together: Klipper and Moonraker tell the plugin how the print is going; the plugin tells the box, over USB, when to take a picture; the box fires the camera by cable, infrared, servo or a phone over Bluetooth. A camera on the printer's USB is released by the USB camera companion instead, with no box.](images/how-it-fits.svg)
+
+## 2. What you need
+
+**A printer**, any of:
+
+- A Snapmaker U1 with [Bespok3d](https://github.com/Bespok3d) (the easiest way).
+- A Snapmaker U1 on stock firmware, without Bespok3d.
+- A Klipper printer with Moonraker on a Raspberry Pi or similar, Klipper running as a systemd
+  service (a KIAUH install, for example). Tested on an Ender 2 Pro with Mainsail.
+
+**A box**, one of:
+
+- **The carrier board (recommended):** a Seeed XIAO ESP32-C3 on our own board, with the shutter cable jack, an infrared light, a servo header, a button and a status light. Currently built on a 4 x 6 cm perfboard (section 3); a printed board is on its way (section 3.5).
+- **A bare ESP32-S3 or ESP32-C5 dev board:** Bluetooth to a phone only, no soldering.
+
+**For the camera**, any that fits:
+
+- **A shutter release cable** with a 2.5 mm stereo plug on the box's end and your camera's own
+  plug on the other (for a Nikon D7000, an MC-DC2 type cable).
+- **An infrared remote mode** on the camera (Nikon tested; Canon, Pentax and Sony codes are sent but not yet tried on a camera).
+- **A small hobby servo** for a camera with neither (an MG90S was tested).
+- **A phone** whose camera app takes a picture on volume up (tested: Samsung Galaxy S23 Ultra, iPhone 17 PM).
+- **The camera's own USB cable**, for a camera `gphoto2` can release (section 7.5).
+
+**Tools:** a soldering iron, a multimeter, and a computer with Python for the box's firmware.
+
+## 3. Build the box
+
+The full build, with the drawing of every hole and wire, is [hardware/carrier-board-xiao-c3.md](hardware/carrier-board-xiao-c3.md). This section is the overview.
+
+### 3.1 What is on the board
+
+| Output | XIAO pad | How |
+| --- | --- | --- |
+| Shutter (jack tip) | D1 | 330 ohm into a PC817 optocoupler that closes tip to sleeve |
+| Focus (jack ring) | D2 | the same, closing ring to sleeve |
+| Infrared light | D3 | a 2N2222A switching a TSAL6200 infrared LED from 5 V through 36 ohm |
+| Status light | D4 | an addressable LED (or a 12-LED ring), its 5 V through a 1N4007 |
+| Button | D5 | to ground; fires everything the box has, as a test |
+| Servo | D10 | signal, 5 V and ground on a 3-pin header, 100 uF across |
+
+![The carrier board's circuit: the shutter and focus lines through two PC817 optocouplers, the infrared LED switched by a 2N2222A, the button, the servo header, and the status light through DR1](hardware/carrier-board-xiao-c3-circuit.svg)
+
+The camera side is **isolated**: the jack's sleeve only meets the two optocouplers, never the box's ground, so the camera's own supply never meets the printer's USB. Pull-downs on the cable and servo pins keep anything from firing while the board starts.
+
+### 3.2 Parts (BOM)
+
+| Part                                                               | Qty |
+| ------------------------------------------------------------------ | --- |
+| Seeed XIAO ESP32-C3, on two 1 x 7 female headers (2.54 mm)         | 1   |
+| PC817 optocoupler (DIP-4)                                          | 2   |
+| Resistors, 1/4 W: 330 ohm x 3, 10 kohm x 3, 1 kohm x 2, 36 ohm x 1 | 9   |
+| 2N2222A NPN transistor (TO-92)                                     | 1   |
+| TSAL6200 infrared LED, 940 nm                                      | 1   |
+| 6 x 6 mm push button                                               | 1   |
+| 2.5 mm stereo jack, 3 lugs                                         | 1   |
+| 3-pin header, 2.54 mm, right-angle (servo)                         | 1   |
+| JST XH 4-pin header (for a ring), or a 5 mm addressable LED        | 1   |
+| 1N4007 diode                                                       | 1   |
+| 100 uF electrolytic capacitor, 10 V or more                        | 1   |
+| Perfboard, 4 x 6 cm (14 x 20 holes), wires                         | 1   |
+
+Where each part goes on the 4 x 6 cm perfboard, seen from the parts side, with every wire on the back drawn by its net (the hole-by-hole list is in [hardware/carrier-board-xiao-c3.md](hardware/carrier-board-xiao-c3.md)):
+
+![The carrier board laid out on a 14 x 20 hole perfboard, with each wire coloured by its net](hardware/carrier-board-xiao-c3-perfboard-4x6.svg)
+
+<!-- PHOTO: the built perfboard box, parts side, and the back with its wires. -->
+
+### 3.3 Before you solder
+
+Check these against **your** parts, because makers differ:
+
+1. The XIAO's pad names, against the card that came with it.
+2. The 2N2222A's legs (E, B, C), against its datasheet or with the meter's diode test.
+3. The PC817's pin 1, marked by the dot.
+4. The jack's tip, ring and sleeve, found with the meter and a plug.
+5. The ring's plug order, if you use a ring.
+6. The capacitor's stripe (minus) and the diode's band (toward the light's 5 V pin).
+
+### 3.4 After you solder, before you plug in
+
+Check with the meter: 
+- 5 V to ground not shorted;
+- The jack's tip and ring open to its sleeve; none of tip, ring or sleeve joined to the box's ground;
+- D1, D2 and D10 each about 10 kohm to ground; D5 to ground closed only while the button is pressed. 
+
+**Keep the camera unplugged until the box's firmware is running.**
+
+### 3.5 The printed carrier board (not shipped yet)
+
+The same circuit as a printed board, so the box takes an afternoon of soldering instead of a
+weekend of wiring. **Version 1 is designed and its boards are being made; it has not been built or tested yet**, so build the perfboard above for now. This section gets its build steps once the boards are here and checked.
+
+<p align="center"><img src="images/carrier-pcb-v1-3d.jpg" width="420" alt="Version 1 of the printed carrier board in 3D, with every part in place: the XIAO on its sockets at the top, the jack and the infrared light on the left edge, the servo header on the right"></p>
+
+*Version 1 in 3D, from its KiCad project. The real boards are black, and the lights are drawn with
+stand-in colours.*
+
+![Version 1 of the printed carrier board, rendered from the files sent to be made: the parts side on the left, the back on the right](images/carrier-pcb-v1.png)
+
+*The same board as it is being made, from the files sent to PCBWay: the parts side and the back.*
+
+- **40 x 60 mm, two layers, through-hole parts only**, with an M3 hole in each corner: the same size and parts as the perfboard, and the same firmware (`xiao-c3-carrier`).
+- **The XIAO on sockets**, so it comes off for reuse. The holes take 1 x 7 or 1 x 8 sockets.
+- **The status light on the board** (a 5 mm addressable LED), with three holes beside it for a ring
+  of lights instead.
+- **The jack and the infrared light at one edge, the servo header at the other**, the USB at the
+  top.
+- The KiCad project, the Gerbers and the parts' own footprints are in [hardware/kicad/](hardware/kicad/).
+
+The boards are sponsored by [PCBWay](https://www.pcbway.com/), who make them. Thank you!
+
+## 4. Put the firmware on the box
+
+The box runs MicroPython 1.29 and the box program, copied as bytecode. The commands, with their reasons, are in [firmware/README.md](firmware/README.md); in short:
+
+1. Install `esptool`, `mpremote` and `mpy-cross` 1.29 on your computer: 
+   (`pipx install "mpy-cross==1.29.*"`).
+2. Flash MicroPython for your board (for the XIAO ESP32-C3, the `ESP32_GENERIC_C3` build, at
+   offset 0).
+3. Build the box program from the repo root:
+
+   ```sh
+   bash firmware/build-box.sh
+   ```
+
+4. Copy it to the board, then `main.py`, which starts it at every power-up (`PORTNAME` is the
+   board's serial port, `/dev/cu.usbmodem...` on a Mac):
+
+   ```sh
+   mpremote connect PORTNAME cp firmware/build/box/*.mpy :
+   mpremote connect PORTNAME cp firmware/build/box/main.py :main.py
+   ```
+
+5. Tell the box which board it is on, in a one-line `board.txt`: `xiao-c3-carrier` for the
+   carrier board, `esp32-s3` or `esp32-c5` for a dev board.
+
+   ```sh
+   echo xiao-c3-carrier > /tmp/board.txt
+   mpremote connect PORTNAME cp /tmp/board.txt :board.txt
+   ```
+
+6. Unplug the box and plug it back in. On the carrier board the status light shows yellow while
+   it starts, blue when it is ready, and green with a phone connected. Pressing its button fires
+   every output once and flashes the light white.
+
+**Updating the firmware later:** a running box ignores Ctrl-C after its first 5 seconds. Send it
+`exit-to-prompt` first, then copy as above:
+
+```sh
+printf 'exit-to-prompt\n' > PORTNAME
+```
+
+## 5. Install the plugin
+
+### 5.1 With Bespok3d (Snapmaker U1)
+
+Install **Layer Intervalometer** from the Bespok3d app, or drag its `.b3` file onto the app's
+window. For parked pictures also install **layer-intervalometer-park** (it restarts Klipper once,
+so not during a print). For a camera on USB, also install **layer-intervalometer-usb**.
+
+### 5.2 Without Bespok3d
+
+A small installer, run on the printer over SSH, places the same service and page. It works on a
+stock Snapmaker U1 and on a Klipper printer with systemd, and asks before anything it changes
+(on a U1, turning on the write layer that keeps the change after a reboot). The steps are in
+[standalone/README.md](standalone/README.md). The installer also offers the park macro.
+
+### 5.3 The page
+
+Open **Layer intervalometer** in the Bespok3d app, or `http://<printer>/layer-intervalometer/`.
+It asks for the same login as the rest of the printer's web interface. On a computer it is a set
+of cards; on a phone one column with a large **Test shot** button.
+
+![The plugin's page on a computer, during a print: the shots asked, sent and missed, the box found with its outputs, and the plan](images/page-desktop.png)
+
+<p align="center"><img src="images/page-phone.png" width="300" alt="The plugin's page on a phone: the large Test shot button, the Take pictures switch, the print, and the plan"></p>
+
+*Shown with a pretend print and box, so no real names or addresses appear.*
+
+## 6. Set up your camera
+
+These are what makes a long timelapse come out right on any camera:
+
+- **Manual focus.** Focus once on the bed, then switch the lens to M. On autofocus a camera that
+  cannot find focus can hold or lose a shot, and the box still reports it sent (measured on a Nikon D7000: one shot held for a minute on USB, in the dark).
+- **Manual exposure and a fixed white balance**, so the frames do not flicker.
+- **Image review and live view off**, which also saves battery.
+- **Power for the whole print:** a full battery or a mains adapter. With default settings, it's about one shot per layer: a 450-layer print is 450 shots. Keep a spare battery charged.
+- **A card with room**, and its write lock off.
+- **Auto power off as long as it goes.** On a Nikon D7000 the cable's focus line wakes the camera even after hours idle.
+- **Steady light:** a lamp beats a window, whose light changes over a long print.
+
+For your own camera, its manual says which plug its remote cable takes, whether a half-press
+wakes it, whether it refuses to fire without focus, how long until it sleeps, and whether a
+remote mode blocks the cable.
+
+## 7. Each way of firing
+
+The box card on the page lists the ways your box can fire, each linked to its guide. Under
+"**What fires on each shot**" you switch each one on or off and save; every shot then carries that
+choice, the test shot included. The box's own button always fires everything, as a test of the
+board.
+
+### 7.1 Shutter cable
+
+- Plug the cable into the box's 2.5 mm jack and the camera's remote socket.
+- The box closes focus first, for 0.2 s, then the shutter. Focus also wakes a sleeping camera.
+- Tested cameras: Nikon D7000, Nikon D3100, Canon EOS 1000D (Rebel XS).
+
+<!-- PHOTO: the box on its USB cable with the shutter cable plugged into a camera. -->
+##### Nothing fires? 
+
+Push both plugs fully home; check the camera is on and not in a menu; try manual focus.
+
+### 7.2 Infrared
+
+- Put the camera in its remote release mode, and set its remote wait to the longest it offers.
+- Aim the light at the camera's infrared receiver. A Nikon D7000 fired up to 3.8 m, front or rear
+  receiver.
+- Tick the codes to send: Nikon's, Canon's, Pentax's and Sony's, in the order you want. Only
+  Nikon's has been tried on a camera so far, and many Canon bodies have no infrared receiver.
+- On a Nikon D7000, infrared and the cable exclude each other: the camera is in remote mode or it is not. With the cable plugged in as well, its focus line brings remote mode back after a shot.
+
+### 7.3 Servo
+
+- For a camera with no cable socket and no infrared receiver: a small servo presses the camera's own shutter button.
+- Plug it into the box's servo header (signal, 5 V, ground). It runs from the printer's USB, so
+  keep it small and use a powered hub.
+- It fires only once you tick **Servo**: the box cannot tell whether one is plugged in.
+- Each shot turns the arm about 45 degrees, holds 0.2 s, and brings it back. Mount the servo so the arm rests just off the button and that turn presses it fully. A shot takes about a second.
+- A servo mount is not part of this release yet.
+
+### 7.4 Phone over Bluetooth
+
+- Pair once: in the phone's Bluetooth settings, choose **Layer shutter XX:YY** and the box's own
+  letters (the box card says the exact name). The phone reconnects by itself after that.
+- One phone at a time. Keep its camera app open and in front: the box presses volume up.
+
+<!-- PHOTO: the phone's Bluetooth list showing "Layer shutter XX:YY" (a pretend name). -->
+- To pair another phone, press **Forget paired phones** on the box card, then remove the box from the old phone's Bluetooth list.
+
+### 7.5 A camera on the printer's USB, with no box
+
+- Install **layer-intervalometer-usb** and plug the camera into the printer by its own USB cable.
+  The box card then shows the board `usb-camera` and the output `usb`.
+- It drives the camera through `gphoto2`, which knows a long list of cameras. Pictures stay on the camera's card.
+- **Set the lens to manual focus**, and check the card's write lock is off.
+- A box plugged in comes first.
+- Tested on a computer with a Canon EOS 1000D, a Nikon D7000 and a Nikon D3100; on a Snapmaker U1 with the 1000D, installed by hand.
+
+## 8. Use it
+
+1. **Find the box.** Plug it into the printer's USB. Within a few seconds the box card says
+   **Box found**, with its board and firmware.
+2. **Take a test shot** with the button at the top, and look at the camera. The page says what
+   the box answered for each output.
+3. **Answer the Next step card**: did your camera take it? It asks once per box.
+4. **Choose the plan**:
+   - a picture every N layers (1 is every layer);
+   - a picture every so many seconds;
+   - or a video of a chosen length: say how many seconds of video at how many frames a second, and the plugin spreads the pictures over each print's layers.
+5. **Switch Take pictures on** (it starts off), and print.
+
+Also on the plan card:
+
+- **One more picture when the print is over**, however it ended. On unless you switch it off. This takes one extra picture when the print job finishes, or is cancelled.
+- **Never two pictures closer than** a few seconds, for a camera that needs time to write.
+- **The free-running timer**, on its own card: start it, and it takes a picture every interval
+  until you stop it, or after the hours you set.
+
+**The slicer must write layer numbers** for pictures by layer. Snapmaker Orca and Orca Slicer
+do (`SET_PRINT_STATS_INFO`). If yours does not, the page says so: use pictures by time instead.
+
+**What "sent" means:** the box passed the press on. The cable closed, the light sent the code,
+the phone was sent the key. No camera answers back, so whether it took the picture only the
+camera can show. A camera switched off still counts as sent.
+
+**The recent prints card** keeps, for each print, the shots asked for, sent and missed, each
+miss with its reason, and how the print ended. It survives a restart.
+
+**Box faults**: a box keeps firing through a fault rather than stopping. With box firmware 0.6.1
+or later, the box card says how many faults it got past since it started, and the **Box faults**
+card lists each one with its traceback, kept on the printer. If you report a problem, that card
+is what to copy into the report.
+
+## 9. Move the head out of the way (parked pictures)
+
+With parking on, the head lifts a little, moves out of the camera's way, holds still for the
+picture and goes back, at each layer picture. It needs three things, once:
+
+1. **The park macro:** install **layer-intervalometer-park** (or answer yes in the standalone
+   installer). It restarts Klipper once.
+2. **One line in the slicer's printer settings**, in **Timelapse G-code** (Snapmaker Orca and
+   Orca Slicer have the field):
+
+   ```
+   LI_PARK_SHOT LAYER={layer_num}
+   ```
+
+   <img src="images/slicer-timelapse-gcode.png" width="560" alt="Snapmaker Orca's Timelapse G-code field holding the one line LI_PARK_SHOT LAYER={layer_num}">
+
+3. **For the finished print to be parked too**, this line at the very top of **Machine end
+   G-code**, before anything there moves the head or the bed:
+
+   ```
+   LI_PARK_SHOT LAYER={total_layer_count}
+   ```
+
+   <img src="images/slicer-machine-end-gcode.png" width="560" alt="Snapmaker Orca's Machine end G-code with LI_PARK_SHOT LAYER={total_layer_count} as its first line, above the printer's own end G-code">
+
+Then switch on **Move the head out of the way for each picture** on the plan card. The spot is the
+back of the bed unless you type X and Y (on a Snapmaker U1, X 135.5 and Y 267 keeps clear of the tool docks); the lift is 2 mm and the wait 1.5 s unless you change them. Changing them never needs a reslice.
+
+<p align="center"><img src="images/parked-end-frame.jpg" width="640" alt="A parked picture: the head at the back of the bed, out of the way, and the finished part in the middle"></p>
+
+*The finished part, parked: the head at the back, out of the camera's way.*
+
+Good to know:
+
+- **Keep the print sequence "by layer"** (the slicer's default). "By object" is not supported.
+- **Each park adds a few seconds per layer** (on a U1 about 0.8 s out, the wait, and 0.8 s back).
+  On a 450-layer print that is 15 to 30 minutes.
+- **The empty bed is taken where the head is.**
+- **A picture that cannot be parked is still taken**, where the head is, and the plan card says
+  why: the macro missing, the slicer line missing, a spot out of reach, a Klipper restart.
+
+## 10. Make the video
+
+The pictures are on the camera's card (or the phone). Copy them to a computer, in one folder.
+
+### 10.1 With the video tool
+
+**[The video tool](https://mauker1.github.io/B3_Layer_Intervalometer/)** is a web page that makes the video on your own computer: nothing is uploaded, the pictures never leave it.
+
+1. Drop the folder of pictures on the page, or choose them. It puts them in the order they were
+   taken and sets aside raw files and anything else it cannot open, saying which.
+2. Choose the frames a second, 1080p or 4K, and how long the last picture (the finished print)
+   stays on screen. The page says how long the video will be before it makes it.
+3. **Make the video**, watch it on the page, and **Download** the MP4.
+
+![The video tool after making a video: the pictures chosen, the settings, and the video ready to play and download](images/video-tool.png)
+
+It needs a browser that can encode video: Chrome, Edge or Safari on a computer (tested on a Mac).
+Browsers allow that only on an `https` page or on the computer's own, which is why the tool lives on its own site and not on the printer's page. The plugin's page links to it: **Make the video**,
+in the Recent prints card.
+
+To run it without the internet, from the top folder of a copy of this repository:
+
+```sh
+python3 -m http.server 8000 -d video-tool
+```
+
+then open <http://localhost:8000>.
+
+### 10.2 With ffmpeg
+
+[ffmpeg](https://ffmpeg.org) does it in one line. From the folder with the pictures, for 30 frames a
+second, 1080p, high quality:
+
+```sh
+ffmpeg -framerate 30 -pattern_type glob -i '*.JPG' -vf "scale=1920:-2,format=yuv420p" -c:v libx264 -crf 18 timelapse.mp4
+```
+
+- Change `*.JPG` to match your camera's file names (`*.jpg`, `DSC_*.JPG`, and so on).
+- At 30 frames a second, 450 pictures make 15 seconds; at 24, about 19.
+- If the light changed during the print, add ffmpeg's `deflicker` filter:
+  `-vf "deflicker,scale=1920:-2,format=yuv420p"`.
+- On Windows, `-pattern_type glob` is not available: rename the pictures to a numbered sequence and use `-i IMG_%04d.JPG` instead.
+
+## 11. Troubleshooting
+
+**The box is not found**
+
+- Use a data USB cable, not a charge-only one.
+- Look at **Help and diagnostics** on the page: every serial device the printer has is listed by
+  name. A box shows as a MicroPython board.
+- Unplug the box and plug it back in. If the page says the box is at its prompt, its program
+  stopped: plug it in again, and if it keeps happening, copy the firmware again (section 4).
+
+**Shots are sent but there are no pictures**
+
+- The camera is asleep, in a menu, or in a remote mode that blocks the cable.
+- Autofocus could not find focus: switch the lens to Manual Focus (M or MF).
+- The cable is in the wrong socket, or not fully inserted.
+- For the phone, its camera app is closed or in the background.
+
+**Bluetooth**
+
+- The box card says what the radio is doing. "Starting" for the first few seconds after the box
+  is plugged in is normal.
+- "Did not start": unplug the box and plug it in again, on another USB port if it keeps
+  happening. The other outputs still fire meanwhile.
+- A phone that will not reconnect: **Forget paired phones** on the page, remove the box on the
+  phone, and pair again.
+
+**Pictures by layer never come**
+
+- The slicer does not write layer numbers: the page says so after ten minutes of a print. Use
+  pictures by time, or a slicer that writes them.
+
+**Parked pictures are taken without parking**
+
+- The plan card says why. Most often the slicer line is missing from Timelapse G-code, or the
+  print was sliced before you added it: slice again.
+
+**Missed shots**
+
+- The recent prints card gives each miss its reason: no box, the box did not answer, no phone
+  connected, or a layer that came and went between two looks (a gap setting longer than a
+  layer takes).
+
+## 12. Tested hardware
+
+| Kind | What | Result |
+| --- | --- | --- |
+| Printer | Snapmaker U1 with Bespok3d | prints by layer, by time, parked, the timer, all outputs |
+| Printer | Snapmaker U1, stock firmware | standalone install, at boot, uninstall |
+| Printer | Ender 2 Pro, Klipper and Mainsail on a Raspberry Pi 4 | standalone install, parked prints, uninstall |
+| Box | XIAO ESP32-C3 on the carrier board (perfboard) | cable, infrared, button, servo, status light, Bluetooth |
+| Box | XIAO ESP32-C3 on a commercial trigger shield | cable |
+| Box | ESP32-S3 dev board, ESP32-C5 dev board | Bluetooth |
+| Camera | Nikon D7000 | cable, infrared to 3.8 m, USB (computer) |
+| Camera | Nikon D3100 | cable, USB (computer) |
+| Camera | Canon EOS 1000D (Rebel XS) | cable, USB (computer and U1) |
+| Phone | Samsung Galaxy S23 Ultra, iPhone | Bluetooth shutter |
+
+Tried a camera or a printer not listed here? Results, good or bad, are always welcome as an issue on the project's GitHub page.
+
+## 13. Support the project
+
+Layer Intervalometer is free software, made in spare time. If it is useful to you, a coffee
+helps keep it going:
+
+[![Support Layer Intervalometer on Ko-fi](video-tool/kofi-button.svg)](https://ko-fi.com/A623L7G)
+
+Telling others about it, and reporting what worked on your camera and printer, helps just as much.

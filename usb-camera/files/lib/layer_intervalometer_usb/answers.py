@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the companion answers to each line, in the box's line protocol (DESIGN.md section 5).
+
+`hello` says it is a box with one output, `usb`; `fire <n>` fires the camera and says how it went.
+Everything else, `status` and `forget` included, is `unknown`, as an older box answers them, so
+Layer Intervalometer's page shows no radio for it. Exactly one line back for every line.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from layer_intervalometer_usb.service_identity import SERVICE_VERSION
+
+HELLO_ANSWER = f"box layer-intervalometer {SERVICE_VERSION} board=usb-camera outputs=usb"
+UNKNOWN_ANSWER = "unknown"
+FIRE_REQUEST_WORDS = 2
+
+# Fires the camera for one shot number and returns the result word: `ok` or a reason.
+FireCamera = Callable[[int], str]
+
+
+def answer_to(request_line: str, fire_camera: FireCamera) -> str:
+    """The one line that answers `request_line`."""
+    words = request_line.split()
+    if words == ["hello"]:
+        return HELLO_ANSWER
+    shot_number = shot_number_in(words)
+    if shot_number is None:
+        return UNKNOWN_ANSWER
+    return f"fired {shot_number} usb={fire_camera(shot_number)}"
+
+
+def shot_number_in(words: list[str]) -> int | None:
+    """The number of a well-formed `fire <n>`, or None for any other request."""
+    if len(words) != FIRE_REQUEST_WORDS or words[0] != "fire" or not words[1].isdigit():
+        return None
+    return int(words[1])

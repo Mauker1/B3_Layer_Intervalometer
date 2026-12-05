@@ -1,0 +1,133 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The page's print card: what the printer is doing, a bar of its layers, and the shots of the
+newest print, counted (his call for 0.0.10: counts and a layer bar; a strip of each shot waits
+for the timeline screen). Once that print is over its counts stay, under "Last print" and how it
+ended, until the next print starts: the picture at the end is counted after the printer already
+says complete, so a card that emptied then would never show it. The last few prints are
+`page_prints_view.py`.
+
+Function declarations only, placed inside the page script's own scope (`page_script.py`), which
+calls `showPrint` with every `/status` it reads. Like the rest of the page it writes text, never
+markup: a file name is whatever the slicer or the person chose.
+"""
+
+from __future__ import annotations
+
+NOW_CARD = """<section class="card now">
+  <h2 id="now-title">Now printing</h2>
+  <p id="print-state">Asking the service...</p>
+  <div class="progress" aria-hidden="true"><span id="layer-bar"></span></div>
+  <div class="stats">
+    <div class="stat"><b id="now-asked">0</b><span>shots asked</span></div>
+    <div class="stat"><b id="now-sent">0</b><span>sent</span></div>
+    <div class="stat"><b id="now-missed">0</b><span>missed</span></div>
+  </div>
+  <p id="now-missed-why" class="notice" hidden></p>
+  <p id="now-hint" class="hint">Counts of the print being followed. Sent means the box passed it
+    on.</p>
+</section>
+"""
+
+PRINT_VIEW_SCRIPT = """  var moonrakerText = {
+    "not-asked-yet": "The printer has not been asked yet.",
+    "refused": "The printer refused to say how the print is going: its Moonraker does not "
+      + "trust this service.",
+    "error": "The printer answered with an error when asked how the print is going.",
+    "unreachable": "The printer's Moonraker does not answer, so no print is followed.",
+    "klipper-not-ready": "Klipper is not ready, so there is no print to follow."
+  };
+  var missedText = {
+    "layer-unseen": "a layer came and went between two looks",
+    "no-box": "no box was found",
+    "no-answer": "the box did not answer",
+    "no-output": "the box has no output",
+    "nothing-chosen": "every output was switched off"
+  };
+  var endedText = {
+    "complete": "complete",
+    "cancelled": "cancelled",
+    "error": "failed",
+    "interrupted": "stopped without the printer saying how, as after a Klipper restart",
+    "ended-unseen": "the next print started before its end was seen",
+    "service-restarted": "the service restarted while following it"
+  };
+  function readingText(status) {
+    var said = moonrakerText[status.moonraker] || status.moonraker;
+    return status.detail ? said + " (" + status.detail + ")" : said;
+  }
+  function layerText(now) {
+    if (now.current_layer === null) {
+      return " The printer has not said which layer it is on yet. If it never does, the slicer "
+        + "is not sending SET_PRINT_STATS_INFO, and no layer can be shot.";
+    }
+    var total = now.total_layer === null ? "" : " of " + now.total_layer;
+    return " Layer " + now.current_layer + total + ".";
+  }
+  function printStateText(status) {
+    var now = status.print;
+    if (!now) { return readingText(status); }
+    if (now.state === "paused") { return "Paused: " + now.filename + "." + layerText(now); }
+    if (now.state !== "printing") {
+      return "No print running (the printer says " + (now.state || "nothing") + ").";
+    }
+    return "Printing " + now.filename + "." + layerText(now);
+  }
+  function reasonText(reason) {
+    if (missedText[reason]) { return missedText[reason]; }
+    if (reason.indexOf("=") < 0) { return reason; }
+    return reason.split(" ").map(function (pair) {
+      var output = pair.split("=");
+      return outputLabel(output[0]) + ": " + outputResultWords(output[1]);
+    }).join(", ");
+  }
+  function missedSummary(missed) {
+    var reasons = Object.keys(missed);
+    if (reasons.length === 0) { return ""; }
+    return " Missed " + missedCount(missed) + ": " + reasons.map(function (reason) {
+      return reasonText(reason) + " (" + missed[reason] + ")";
+    }).join("; ") + ".";
+  }
+  function missedCount(missed) {
+    return Object.keys(missed).reduce(function (total, reason) {
+      return total + missed[reason];
+    }, 0);
+  }
+  function layerShare(now) {
+    if (!now || now.current_layer === null || !now.total_layer) { return 0; }
+    return Math.min(100, Math.round(100 * now.current_layer / now.total_layer));
+  }
+  function newestFollowed(status) {
+    return (status.prints || [])[0] || null;
+  }
+  function nowHintText(followed) {
+    if (!followed) { return "No print followed yet. Sent means the box passed it on."; }
+    if (!followed.ended) {
+      return "Counts of the print being followed. Sent means the box passed it on.";
+    }
+    return "Counts of the last print, " + followed.filename + ", which ended "
+      + (endedText[followed.ended] || followed.ended) + ". Sent means the box passed it on.";
+  }
+  function showNow(status) {
+    var followed = newestFollowed(status);
+    var isOver = Boolean(followed && followed.ended) && !isUnderway(status.print);
+    setText("now-title", isOver ? "Last print" : "Now printing");
+    setText("now-hint", nowHintText(followed));
+    document.getElementById("layer-bar").style.width = layerShare(status.print) + "%";
+    setText("now-asked", followed ? followed.asked : 0);
+    setText("now-sent", followed ? followed.confirmed : 0);
+    setText("now-missed", followed ? missedCount(followed.missed) : 0);
+    var why = followed ? missedSummary(followed.missed).trim() : "";
+    var notice = document.getElementById("now-missed-why");
+    notice.hidden = why === "";
+    notice.textContent = why;
+  }
+  function showPrint(status) {
+    setText("print-state", printStateText(status));
+    showNow(status);
+    listPrints(status.prints || []);
+    setText("record-problem", status.record_problem
+      ? "This record could not be saved, so a restart will lose it: " + status.record_problem
+      : "");
+  }
+"""

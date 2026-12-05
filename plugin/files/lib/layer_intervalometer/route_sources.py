@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the routes read and act through, as protocols: the real parts, or a test's stand-ins."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+class BoxSource(Protocol):
+    """Whatever knows the box: the shot spacing in front of the box watch, or a test's stand-in."""
+
+    def snapshot(self) -> dict[str, Any]: ...
+
+    def fire_test_shot(self) -> dict[str, Any]: ...
+
+    def forget_phones(self) -> dict[str, Any]: ...
+
+    def ask_faults_now(self) -> dict[str, Any]: ...
+
+    def fault_history(self) -> dict[str, Any]: ...
+
+
+class PrintSource(Protocol):
+    """Whatever follows the print: the print follower, or a test's stand-in."""
+
+    def snapshot(self) -> dict[str, Any]: ...
+
+
+class SettingsSource(Protocol):
+    """Whatever keeps the settings: the settings store, or a test's stand-in."""
+
+    def report(self) -> dict[str, Any]: ...
+
+    def change(self, posted: dict[str, Any]) -> object: ...
+
+
+class TimerSource(Protocol):
+    """Whatever runs the free-running timer: the timer, or a test's stand-in."""
+
+    def snapshot(self) -> dict[str, Any]: ...
+
+    def start(self) -> dict[str, Any]: ...
+
+    def stop(self) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class RouteSources:
+    """Everything the routes read and act through, handed to the server as one."""
+
+    box: BoxSource
+    prints: PrintSource
+    settings: SettingsSource
+    timer: TimerSource

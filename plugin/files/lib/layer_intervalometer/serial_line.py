@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A serial port as lines of text, on the standard library alone.
+
+The port is opened raw at 115200 baud (the speed means nothing on USB, but the box's own console
+is set to it) and never as the controlling terminal. Reading and writing lines is
+`descriptor_line.py`'s, shared with the USB camera companion's socket.
+
+`termios` and `tty` are part of the standard library on Linux and macOS, but whether the printer's
+Python carries them is check 1 of DESIGN.md section 8. If it does not, SERIAL_SUPPORT_MISSING says
+why, and the service goes on serving its page and says so there, instead of failing to start.
+"""
+
+from __future__ import annotations
+
+import os
+
+from layer_intervalometer.descriptor_line import DescriptorLine
+
+try:
+    import termios
+    import tty
+except ImportError as missing:  # pragma: no cover - only on a Python built without them
+    SERIAL_SUPPORT_MISSING: str | None = f"this Python has no serial support ({missing})"
+else:
+    SERIAL_SUPPORT_MISSING = None
+
+
+class SerialLine(DescriptorLine):
+    """One open serial port."""
+
+    def __init__(self, port_path: str) -> None:
+        descriptor = os.open(port_path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            set_raw_at_115200(descriptor)
+        except Exception:
+            os.close(descriptor)
+            raise
+        super().__init__(port_path, descriptor)
+
+    def forget_pending_input(self) -> None:
+        termios.tcflush(self.descriptor, termios.TCIFLUSH)
+
+
+def set_raw_at_115200(descriptor: int) -> None:
+    tty.setraw(descriptor)
+    attributes = termios.tcgetattr(descriptor)
+    attributes[2] |= termios.CLOCAL | termios.CREAD
+    attributes[4] = termios.B115200
+    attributes[5] = termios.B115200
+    termios.tcsetattr(descriptor, termios.TCSANOW, attributes)

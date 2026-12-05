@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The thread that owns the camera, with a pretend camera."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Iterator
+
+import pytest
+from layer_intervalometer_usb.camera import Camera, CameraError
+from layer_intervalometer_usb.camera_worker import CameraWorker
+from pretend_camera import PretendCamera
+
+
+def running(worker: CameraWorker) -> threading.Thread:
+    thread = threading.Thread(target=worker.run, daemon=True)
+    thread.start()
+    return thread
+
+
+@pytest.fixture
+def camera() -> PretendCamera:
+    return PretendCamera()
+
+
+@pytest.fixture
+def worker(camera: PretendCamera) -> Iterator[CameraWorker]:
+    camera_worker = CameraWorker(lambda: camera)
+    thread = running(camera_worker)
+    yield camera_worker
+    camera_worker.stop()
+    thread.join(timeout=2)
+
+
+def test_a_shot_triggers_the_camera(worker: CameraWorker, camera: PretendCamera) -> None:
+    assert worker.fire(1, deadline_s=1.0) == "ok"
+    assert camera.triggers == 1
+
+
+def test_no_camera_is_said_and_nothing_raises() -> None:
+    camera_worker = CameraWorker(lambda: None)
+    thread = running(camera_worker)
+    try:
+        assert camera_worker.fire(1, deadline_s=1.0) == "no-camera"
+    finally:
+        camera_worker.stop()
+        thread.join(timeout=2)
+
+
+def test_a_camera_that_fails_is_let_go_and_its_reason_said() -> None:
+    failing = PretendCamera(trigger_fails_with="gphoto2-7")
+    camera_worker = CameraWorker(lambda: failing)
+    thread = running(camera_worker)
+    try:
+        assert camera_worker.fire(3, deadline_s=1.0) == "error-gphoto2-7"
+        assert failing.closed
+    finally:
+        camera_worker.stop()
+        thread.join(timeout=2)
+
+
+def test_a_camera_that_cannot_be_opened_is_no_camera() -> None:
+    def refuse() -> Camera | None:
+        raise CameraError("gphoto2-53")
+
+    camera_worker = CameraWorker(refuse)
+    thread = running(camera_worker)
+    try:
+        assert camera_worker.fire(1, deadline_s=1.0) == "no-camera"
+    finally:
+        camera_worker.stop()
+        thread.join(timeout=2)
+
+
+def test_a_slow_trigger_answers_slow_and_the_next_shot_busy_until_it_ends() -> None:
+    slow = PretendCamera(trigger_takes_s=0.5)
+    camera_worker = CameraWorker(lambda: slow)
+    thread = running(camera_worker)
+    try:
+        assert camera_worker.fire(1, deadline_s=0.1) == "slow"
+        assert camera_worker.fire(2, deadline_s=0.1) == "busy"
+        assert camera_worker.fire(3, deadline_s=2.0) in ("busy", "ok")
+        thread.join(timeout=0.6)
+        assert slow.triggers >= 1
+    finally:
+        camera_worker.stop()
+        thread.join(timeout=2)
+
+
+def test_an_unexpected_failure_is_one_shot_with_its_name(
+    worker: CameraWorker, camera: PretendCamera, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_trigger() -> None:
+        raise ValueError("pretend")
+
+    monkeypatch.setattr(camera, "trigger", broken_trigger)
+    assert worker.fire(1, deadline_s=1.0) == "error-ValueError"
+    monkeypatch.undo()
+    assert worker.fire(2, deadline_s=1.0) == "ok"
+
+
+def test_a_new_file_is_logged_against_the_last_shot(
+    worker: CameraWorker, camera: PretendCamera, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="bespok3d.layer_intervalometer_usb")
+    logging.getLogger("bespok3d").propagate = True
+    assert worker.fire(5, deadline_s=1.0) == "ok"
+    camera.files_to_add.append("/store_00020001/DCIM/100CANON/IMG_0001.JPG")
+    for _ in range(50):
+        if any("IMG_0001.JPG" in message for message in caplog.messages):
+            break
+        threading.Event().wait(0.02)
+    assert "shot 5: /store_00020001/DCIM/100CANON/IMG_0001.JPG is on the camera" in caplog.messages
+
+
+def test_events_are_read_only_in_the_window_after_a_shot() -> None:
+    counting = CountingCamera()
+    camera_worker = CameraWorker(lambda: counting)
+    thread = running(camera_worker)
+    try:
+        threading.Event().wait(0.5)
+        assert counting.event_reads == 0  # idle with a camera open: left alone
+        assert camera_worker.fire(1, deadline_s=1.0) == "ok"
+        threading.Event().wait(0.3)
+        assert counting.event_reads > 0
+    finally:
+        camera_worker.stop()
+        thread.join(timeout=2)
+
+
+class CountingCamera(PretendCamera):
+    def __init__(self) -> None:
+        super().__init__()
+        self.event_reads = 0
+
+    def next_file_added(self, timeout_ms: int) -> str | None:
+        self.event_reads += 1
+        return super().next_file_added(timeout_ms)

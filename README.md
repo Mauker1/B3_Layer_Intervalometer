@@ -1,0 +1,113 @@
+<!--
+SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# B3 Layer Intervalometer
+
+Your own camera takes the timelapse of a 3D print: once per layer, the printer tells a small box
+on a USB cable, and the box presses the camera's shutter. By cable, by infrared, by a servo on the
+shutter button, or through a phone over Bluetooth. A camera on the printer's USB works too, with
+no box at all.
+
+An intervalometer is the remote that makes a camera take a picture every so often. This one's
+interval is a layer.
+
+![Four pictures from one print: the empty bed, two layers part way up, and the finished part, each with the head parked at the back](images/cube-frames.jpg)
+
+**To build one and use it, read the [user guide](GUIDE.md).** If it is useful to you:
+
+[![Support Layer Intervalometer on Ko-fi](video-tool/kofi-button.svg)](https://ko-fi.com/A623L7G)
+
+## What is in it
+
+| Part | What it is | Version |
+| --- | --- | --- |
+| The plugin (`plugin/`) | follows the print and decides when a picture is due; its page shows the box, the plan and a record of every print | 0.0.28 |
+| The park macro (`park-macro/`) | moves the head out of the camera's way for each picture | 0.0.2 |
+| The USB camera companion (`usb-camera/`) | fires a camera plugged into the printer's USB, through gphoto2, with no box | 0.0.2 |
+| The box firmware (`firmware/`) | MicroPython on a XIAO ESP32-C3 on the carrier board (or an ESP32-S3 or C5 board, Bluetooth only) | 0.6.1 |
+| The video tool (`video-tool/`) | a web page that makes the video from the pictures, on your own computer | |
+
+The plugin is a [Bespok3d](https://github.com/Bespok3d) plugin: Bespok3d runs on stock Klipper
+firmware, so nothing here needs a custom firmware flash, and its desktop app installs the signed
+`.b3` packages onto the printer. It also installs without Bespok3d, on a Snapmaker U1 or on a
+Klipper printer with systemd ([standalone/README.md](standalone/README.md)). The plugin reads how
+the print is going and sends the printer no commands, except the values of its own park macro when
+parked pictures are on.
+
+## Status
+
+Not released yet: no version has been published as a release so far.
+
+- **Tested on a Snapmaker U1 with Bespok3d:** pictures by layer, by time and for a video of a
+  chosen length, parked pictures, the free-running timer, every output of the box, and a camera on
+  the printer's USB.
+- **Tested without Bespok3d:** the standalone install on a stock Snapmaker U1 and on an Ender 2 Pro
+  with Klipper and Mainsail (parked prints included), its start at boot, and its uninstall.
+- **Cameras:** Nikon D7000 (cable, infrared, USB), Nikon D3100 (cable, USB), Canon EOS 1000D
+  (cable, USB); phones over Bluetooth. [GUIDE.md](GUIDE.md) section 12 has the whole list.
+- **The box** runs on a carrier board built on a 4 x 6 cm perfboard. A printed version of the board
+  is designed and being made ([GUIDE.md](GUIDE.md) section 3.5), not yet built or tested.
+- **The video tool** works in Chrome and Safari on a Mac. It needs an `https` page or this
+  computer's own, so it is published on its own site rather than served from the printer.
+
+[DESIGN.md](DESIGN.md) is the plan and the full record: what was measured, on which hardware, and
+what is still open.
+
+## Layout
+
+```text
+plugin/                 the plugin, and the unit b3-builder packs
+  manifest.json         the release contract; bumping its version cuts a release
+  files/                the payload, mirroring where things land on the printer
+    bin/                the entry point the manifest names
+    lib/layer_intervalometer/  the service itself
+    etc/nginx/locations/ the plugin's own nginx location file
+  doc/                  user-facing docs, linked from the catalog entry
+  tests/                the suite; needs no printer and no hardware
+park-macro/             the park macro, a package of its own
+usb-camera/             the USB camera companion, a package of its own
+firmware/               the box's own program (MicroPython)
+  box/                  the files that go onto the box
+  bench/                one-off checks run on a board from the Mac
+  tests/                their tests; no board needed
+standalone/             the install without Bespok3d: installer, uninstaller, tarball build, tests
+video-tool/             the web page that makes the video from the pictures, in the visitor's browser
+images/                 the pictures and diagrams in GUIDE.md
+hardware/               the carrier board's drawings and build list, what was measured on the test hardware
+  kicad/                the printed carrier board: KiCad project and Gerbers
+scripts/check.sh        the gate
+lib_bespok3d/           submodule: shared gate helpers and workspace detectors
+DESIGN.md               the plan, written before the code
+GUIDE.md                the user guide: build the box, install, use, make the video
+```
+
+## Build
+
+```sh
+npm install --prefix ~/.b3-builder github:Bespok3d/b3-builder
+~/.b3-builder/node_modules/.bin/b3-builder build \
+  --source ./plugin --out dist --atom-repo Mauker1/B3_Layer_Intervalometer
+```
+
+Install it for testing by dragging the resulting `.b3` onto the Bespok3d desktop app window. Nothing
+needs to be published to test it.
+
+## The gate
+
+```sh
+bash scripts/check.sh
+```
+
+Green before anything is done. It needs the `lib_bespok3d` submodule, so clone with
+`--recurse-submodules`.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the tests. [CLAUDE.md](CLAUDE.md) is the
+contract for changes, for humans and for AI assistants alike.
+
+## Licence
+
+GNU Affero General Public License v3.0 or later. See [LICENSE](LICENSE).

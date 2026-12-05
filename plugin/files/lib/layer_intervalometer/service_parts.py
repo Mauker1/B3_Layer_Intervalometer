@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The service's working parts, built from the arguments, each on its thread, and stopped.
+
+- The settings store, read by everything else.
+- The box watch, which finds the box and keeps an eye on it.
+- The shot spacing in front of it: every shot, a layer's, the timer's or the page's, goes
+  through it, so the minimum gap is kept whatever asked.
+- The print follower, which reads Moonraker and fires for the print, and since 0.0.14 arms the
+  park macro through Moonraker for parked shots (its one write, DESIGN.md 4.3).
+- The free-running timer, which fires on its own clock and asks the follower whether a print is
+  being followed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+from layer_intervalometer.box_watch import BoxWatch
+from layer_intervalometer.fault_history import FaultHistory
+from layer_intervalometer.free_running_timer import FreeRunningTimer
+from layer_intervalometer.job_history import ending_from_history
+from layer_intervalometer.moonraker import read_print_status
+from layer_intervalometer.moonraker_script import run_gcode_script
+from layer_intervalometer.output_choice import chosen_for
+from layer_intervalometer.print_follower import PrintFollower
+from layer_intervalometer.printer_reach import read_reach
+from layer_intervalometer.route_sources import RouteSources
+from layer_intervalometer.serial_devices import SERIAL_BY_ID_DIRECTORY
+from layer_intervalometer.settings import IntervalometerSettings
+from layer_intervalometer.settings_store import SettingsStore
+from layer_intervalometer.shot_spacing import ShotSpacer
+
+
+@dataclass(frozen=True)
+class ServiceParts:
+    """The parts that run on threads of their own, and what the routes are handed."""
+
+    box_watch: BoxWatch
+    print_follower: PrintFollower
+    timer: FreeRunningTimer
+    sources: RouteSources
+
+    def stop(self) -> None:
+        self.timer.halt()
+        self.print_follower.stop()
+        self.box_watch.stop()
+
+
+def chosen_outputs(box: dict[str, Any], settings: IntervalometerSettings) -> list[str] | None:
+    """What a shot fires on this box, from the settings in force when it fires."""
+    return chosen_for(box, settings.outputs_off, settings.infrared_codes, settings.outputs_on)
+
+
+def start_thread(target: Callable[[], None], purpose: str) -> None:
+    threading.Thread(target=target, name=f"layer-intervalometer-{purpose}", daemon=True).start()
+
+
+def started_parts(arguments: argparse.Namespace) -> ServiceParts:
+    """Build every part and start its thread."""
+    settings_store = SettingsStore(arguments.settings_file)
+    box_watch = BoxWatch(
+        SERIAL_BY_ID_DIRECTORY,
+        arguments.box_port,
+        output_choice=lambda box: chosen_outputs(box, settings_store.current()),
+        fault_history=FaultHistory(arguments.fault_history_file),
+    )
+    spaced_box = ShotSpacer(box_watch, lambda: settings_store.current().minimum_gap_s)
+    print_follower = PrintFollower(
+        partial(read_print_status, arguments.moonraker),
+        spaced_box,
+        settings_store.current,
+        arguments.shot_record_file,
+    )
+    print_follower.look_up_ending = partial(ending_from_history, arguments.moonraker)
+    print_follower.parked.run_script = partial(run_gcode_script, arguments.moonraker)
+    print_follower.parked.read_reach = partial(read_reach, arguments.moonraker)
+    timer = FreeRunningTimer(
+        spaced_box, settings_store.current, lambda: print_follower.tracker.active
+    )
+    start_thread(box_watch.run, "box")
+    start_thread(print_follower.run, "print")
+    start_thread(timer.run, "timer")
+    sources = RouteSources(spaced_box, print_follower, settings_store, timer)
+    return ServiceParts(box_watch, print_follower, timer, sources)

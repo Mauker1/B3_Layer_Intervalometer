@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The file that starts the service at boot: a SysV script on a U1, a systemd unit elsewhere.
+
+Both are templates in `templates/`, written for this repo, with `@@NAME@@` marks the only thing
+filled in. Edit them as the files they are.
+"""
+
+from __future__ import annotations
+
+import shlex
+from pathlib import Path
+
+from install_layout import SERVICE_NAME, SNAPMAKER_U1, InstallLayout
+from refusal import InstallRefusedError
+
+TEMPLATES = Path(__file__).resolve().parent / "templates"
+U1_BOOT_TEMPLATE = TEMPLATES / "u1-boot-script.sh"
+KLIPPER_HOST_UNIT_TEMPLATE = TEMPLATES / "klipper-host.service"
+# /run is a tmpfs on the U1 (measured, 2026-11-27), so a stale pid file cannot outlive a reboot.
+U1_PID_FILE = f"/run/{SERVICE_NAME}.pid"
+TEMPLATE_MARK = "@@"
+
+
+def boot_file_text(layout: InstallLayout, service_words: list[str]) -> str:
+    command_line = shlex.join(service_words)
+    if layout.printer_kind == SNAPMAKER_U1:
+        return filled_template(
+            U1_BOOT_TEMPLATE,
+            {
+                "PID_FILE": U1_PID_FILE,
+                "LOG_FILE": str(layout.log_file),
+                "SERVICE_WORDS": command_line,
+            },
+        )
+    return filled_template(
+        KLIPPER_HOST_UNIT_TEMPLATE,
+        {
+            "SERVICE_OWNER": layout.service_owner,
+            "SERVICE_COMMAND": command_line,
+            "LOG_FILE": str(layout.log_file),
+        },
+    )
+
+
+def filled_template(template: Path, values: dict[str, str]) -> str:
+    text = template.read_text(encoding="utf-8")
+    for name, value in values.items():
+        text = text.replace(f"{TEMPLATE_MARK}{name}{TEMPLATE_MARK}", value)
+    if TEMPLATE_MARK in text:
+        raise InstallRefusedError(f"{template.name} has a mark the installer does not fill.")
+    return text

@@ -1,0 +1,280 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Parked shots through the print follower: readings in, arming scripts and pictures out.
+
+The macro's side is played by the readings: after an arming, a reading whose `shot_requests` went
+up and whose `parked_layer` names the layer is what the macro leaves when it has parked
+(DESIGN.md 4.10). The layer numbers follow Snapmaker Orca's cube of 2026-11-29: the macro is
+called with `LAYER=k` while `print_stats` still says layer k.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+from layer_intervalometer.clocks import Clocks
+from layer_intervalometer.moonraker import MoonrakerReading
+from layer_intervalometer.moonraker_script import SCRIPT_RAN, SCRIPT_REFUSED
+from layer_intervalometer.park_macro import END_LINE, ParkMacroState
+from layer_intervalometer.parked_shots import (
+    MACRO_RESET,
+    NO_MACRO,
+    NO_REACH,
+    NOT_CALLED,
+    NOT_CALLED_AT_THE_END,
+)
+from layer_intervalometer.print_follower import FOLLOWING_POLL_S, PARKED_POLL_S, PrintFollower
+from layer_intervalometer.print_status import PrintStatus
+from layer_intervalometer.printer_reach import PrinterReach
+from layer_intervalometer.settings import IntervalometerSettings
+
+CUBE = "example-cube.gcode"
+U1_REACH = PrinterReach(0.0, 271.0, 0.0, 335.0, 267.0)
+PARKED = IntervalometerSettings(take_pictures=True, park_for_shots=True)
+DISARMED_MACRO = ParkMacroState(-1, 0, -1)
+ARMING_LAYER = "VARIABLE=park_at_layer VALUE="
+
+
+def at(
+    layer: int | None,
+    macro: ParkMacroState | None = DISARMED_MACRO,
+    state: str = "printing",
+    total: int = 6,
+) -> MoonrakerReading:
+    status = PrintStatus(state, CUBE, layer, None if layer is None else total)
+    return MoonrakerReading(status, park_macro=macro)
+
+
+def parked(requests: int, layer: int) -> ParkMacroState:
+    return ParkMacroState(-1, requests, layer)
+
+
+STANDBY = MoonrakerReading(PrintStatus("standby", "", None, None), park_macro=DISARMED_MACRO)
+
+
+class StandInBox:
+    def __init__(self) -> None:
+        self.occasions: list[str] = []
+
+    def fire_shot(self, occasion: str) -> dict[str, Any]:
+        self.occasions.append(occasion)
+        return {"outcome": "fired", "outputs": {"cable": "ok"}, "shot": len(self.occasions)}
+
+
+class StandInMoonraker:
+    """Notes every script and answers each with the same outcome."""
+
+    def __init__(self, outcome: tuple[str, str] = (SCRIPT_RAN, "")) -> None:
+        self.outcome = outcome
+        self.scripts: list[str] = []
+
+    def run(self, script: str) -> tuple[str, str]:
+        self.scripts.append(script)
+        return self.outcome
+
+    def armed_layers(self) -> list[str]:
+        return [
+            line.split(ARMING_LAYER)[1]
+            for script in self.scripts
+            for line in script.splitlines()
+            if ARMING_LAYER in line
+        ]
+
+
+def follower_for(
+    readings: list[MoonrakerReading],
+    box: StandInBox,
+    moonraker: StandInMoonraker,
+    settings: IntervalometerSettings = PARKED,
+    reach: PrinterReach | None = U1_REACH,
+) -> PrintFollower:
+    supply: Iterator[MoonrakerReading] = iter(readings)
+    follower = PrintFollower(
+        lambda: next(supply), box, lambda: settings, None, Clocks(wall=lambda: 1000.0)
+    )
+    follower.parked.run_script = moonraker.run
+    follower.parked.read_reach = lambda: reach
+    return follower
+
+
+def follow(follower: PrintFollower, rounds: int) -> list[float]:
+    return [follower.follow_once() for _ in range(rounds)]
+
+
+def test_each_layer_picture_waits_for_the_park_and_the_ends_are_not_parked() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = [
+        STANDBY,
+        at(None),
+        at(0),
+        at(0, parked(1, 0)),
+        at(1, parked(1, 0)),
+        at(2, parked(2, 1)),
+        at(2, parked(2, 1), state="complete"),
+    ]
+    follower = follower_for(readings, box, moonraker)
+    polls = follow(follower, len(readings))
+    assert box.occasions == ["layer 0 shot", "layer 1 shot", "last shot (complete)"]
+    assert moonraker.armed_layers() == ["0", "1", "2"]
+    # Fast while a park is armed, so the picture lands inside the macro's wait.
+    assert polls[2] == PARKED_POLL_S
+    assert polls[3] == FOLLOWING_POLL_S
+    assert follower.snapshot()["parking"] == {
+        "macro_installed": True,
+        "armed_for_layer": None,
+        "parks": 2,
+        "problem": None,
+    }
+
+
+def test_the_spot_is_the_back_of_the_bed_unless_one_is_typed() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    follow(follower_for([STANDBY, at(None), at(0)], box, moonraker), 3)
+    assert "VARIABLE=park_x VALUE=135.5" in moonraker.scripts[0]
+    assert "VARIABLE=park_y VALUE=267.0" in moonraker.scripts[0]
+
+
+def test_a_print_that_passes_the_layer_without_parking_gets_its_picture_anyway() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    follower = follower_for([STANDBY, at(None), at(0), at(1)], box, moonraker)
+    follow(follower, 4)
+    assert box.occasions == ["layer 0 shot"]
+    # Layer 1 is armed again: the next layer may well park.
+    assert moonraker.armed_layers() == ["0", "1"]
+    assert follower.parked.problem == NOT_CALLED
+
+
+def test_with_no_macro_on_the_printer_pictures_are_taken_where_the_head_is() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = [STANDBY, at(None, None), at(0, None), at(1, None)]
+    follower = follower_for(readings, box, moonraker)
+    follow(follower, 4)
+    assert box.occasions == ["layer 0 shot", "layer 1 shot"]
+    assert moonraker.scripts == []
+    assert follower.parked.problem == NO_MACRO
+    assert follower.snapshot()["parking"]["macro_installed"] is False
+
+
+def test_a_refused_arming_takes_the_picture_at_once_and_says_why() -> None:
+    box = StandInBox()
+    moonraker = StandInMoonraker((SCRIPT_REFUSED, "Unknown command"))
+    follower = follower_for([STANDBY, at(None), at(0)], box, moonraker)
+    follow(follower, 3)
+    assert box.occasions == ["layer 0 shot"]
+    assert follower.parked.problem == "the printer refused to arm the park: Unknown command"
+
+
+def test_an_unreadable_reach_or_a_spot_out_of_reach_parks_nothing() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    unread = follower_for([STANDBY, at(None), at(0)], box, moonraker, reach=None)
+    follow(unread, 3)
+    assert box.occasions == ["layer 0 shot"]
+    assert unread.parked.problem == NO_REACH
+    out_of_reach = IntervalometerSettings(take_pictures=True, park_for_shots=True, park_x=300.0)
+    follower = follower_for([STANDBY, at(None), at(0)], box, moonraker, out_of_reach)
+    follow(follower, 3)
+    assert moonraker.scripts == []
+    assert follower.parked.problem == "the park spot's X 300 is outside 0 to 271"
+
+
+def test_a_klipper_restart_while_armed_takes_the_picture_where_the_head_is() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    follower = follower_for([STANDBY, at(None), at(0), at(0, None)], box, moonraker)
+    follow(follower, 4)
+    assert box.occasions == ["layer 0 shot"]
+    assert follower.parked.problem == MACRO_RESET
+
+
+def test_a_park_left_armed_by_an_earlier_print_is_disarmed_when_a_print_starts() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    left_armed = ParkMacroState(5, 3, 4)
+    follower = follower_for([STANDBY, at(None, left_armed)], box, moonraker)
+    follow(follower, 2)
+    assert moonraker.scripts == [
+        "SET_GCODE_VARIABLE MACRO=LI_PARK_SHOT VARIABLE=park_at_layer VALUE=-1"
+    ]
+
+
+def test_with_parking_off_nothing_is_sent_and_pictures_are_as_before() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    settings = IntervalometerSettings(take_pictures=True)
+    follower = follower_for([STANDBY, at(None), at(0), at(1)], box, moonraker, settings)
+    follow(follower, 4)
+    assert box.occasions == ["layer 0 shot", "layer 1 shot"]
+    assert moonraker.scripts == []
+
+
+def test_with_pictures_off_nothing_is_armed() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    settings = IntervalometerSettings(take_pictures=False, park_for_shots=True)
+    follow(follower_for([STANDBY, at(None), at(0), at(1)], box, moonraker, settings), 4)
+    assert box.occasions == []
+    assert moonraker.scripts == []
+
+
+# A two-layer print as Snapmaker Orca slices it: the Timelapse G-code is called with LAYER=0 and
+# LAYER=1, the top layer (print_stats 2) has no call of its own, and the End G-code line calls
+# LAYER=2, the layer count.
+def two_layers(*steps: tuple[int, ParkMacroState]) -> list[MoonrakerReading]:
+    return [STANDBY, at(None)] + [at(layer, macro, total=2) for layer, macro in steps]
+
+
+def test_the_end_frame_is_parked_when_the_end_gcode_calls_the_macro() -> None:
+    # On his U1 (2026-11-30) the end frame came after the end G-code had dropped the bed.
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = two_layers(
+        (0, DISARMED_MACRO), (1, parked(1, 0)), (2, parked(2, 1)), (2, parked(3, 2))
+    ) + [at(2, parked(3, 2), state="complete", total=2)]
+    follower = follower_for(readings, box, moonraker)
+    follow(follower, len(readings))
+    assert box.occasions == ["layer 0 shot", "layer 1 shot", "last shot (complete)"]
+    assert moonraker.armed_layers() == ["0", "1", "2"]
+    assert follower.parked.problem is None
+
+
+def test_without_the_end_gcode_line_the_end_frame_is_taken_at_the_end_and_says_why() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    readings = two_layers((0, DISARMED_MACRO), (1, parked(1, 0)), (2, parked(2, 1))) + [
+        at(2, parked(2, 1), state="complete", total=2)
+    ]
+    follower = follower_for(readings, box, moonraker)
+    follow(follower, len(readings))
+    assert box.occasions == ["layer 0 shot", "layer 1 shot", "last shot (complete)"]
+    assert follower.parked.problem == NOT_CALLED_AT_THE_END
+    assert END_LINE in NOT_CALLED_AT_THE_END
+
+
+def test_the_end_frame_is_armed_on_the_top_layer_even_when_no_layer_picture_is_due() -> None:
+    # Every 2 layers: the top layer, 3, takes no layer picture, so the end frame arms alone.
+    box, moonraker = StandInBox(), StandInMoonraker()
+    every_two = IntervalometerSettings(take_pictures=True, park_for_shots=True, every_n_layers=2)
+    readings = [STANDBY, at(None)] + [
+        at(0, DISARMED_MACRO, total=3),
+        at(1, parked(1, 0), total=3),
+        at(2, parked(1, 0), total=3),
+        at(3, parked(2, 2), total=3),
+        at(3, parked(3, 3), total=3),
+        at(3, parked(3, 3), state="complete", total=3),
+    ]
+    follower = follower_for(readings, box, moonraker, settings=every_two)
+    follow(follower, len(readings))
+    assert box.occasions == ["layer 0 shot", "layer 2 shot", "last shot (complete)"]
+    assert moonraker.armed_layers() == ["0", "2", "3"]
+
+
+def test_without_the_end_frame_setting_nothing_is_armed_for_the_end() -> None:
+    box, moonraker = StandInBox(), StandInMoonraker()
+    no_end = IntervalometerSettings(
+        take_pictures=True, park_for_shots=True, every_n_layers=2, frame_at_print_end=False
+    )
+    readings = [STANDBY, at(None)] + [
+        at(0, DISARMED_MACRO, total=3),
+        at(1, parked(1, 0), total=3),
+        at(2, parked(1, 0), total=3),
+        at(3, parked(2, 2), total=3),
+        at(3, parked(2, 2), state="complete", total=3),
+    ]
+    follow(follower_for(readings, box, moonraker, settings=no_end), len(readings))
+    assert moonraker.armed_layers() == ["0", "2"]
+    assert box.occasions == ["layer 0 shot", "layer 2 shot"]

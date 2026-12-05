@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: video tool page
+
+# Publishes video-tool/, the page that makes the timelapse video in the visitor's browser, to this
+# repository's GitHub Pages site. It runs when the page changes on main, or by hand. It holds no
+# secret; the Pages token it asks for is GitHub's own, for this one deployment. Pages on a private
+# repository needs a paid plan, so the first run is after the repository goes public, with
+# Settings, Pages, Source set to "GitHub Actions".
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'video-tool/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time, and a newer one never cancels one already going out.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run the video tool's tests
+        run: node --test video-tool/tests/*.test.mjs
+
+  deploy:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The page and the modules it loads, and nothing else: not its tests, not the rest of the repo.
+      - name: Gather the page's files
+        run: |
+          mkdir site
+          cp video-tool/index.html video-tool/video-tool.css video-tool/kofi-button.svg video-tool/*.mjs site/
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

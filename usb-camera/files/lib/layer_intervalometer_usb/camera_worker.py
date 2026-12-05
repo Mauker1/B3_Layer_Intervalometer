@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The one thread that owns the camera (DESIGN.md section 4.8).
+
+gphoto2 is not used from two threads at once, so every camera call happens here. Between shots it
+looks for a camera every few seconds while it has none. For a few seconds after each shot it reads
+the camera's events, logging each new file against that shot; outside that window it leaves the
+camera alone. Reading events all the time is where libgphoto2 crashed on the 1000D (DESIGN.md
+section 4.8). A shot comes in as a job from another thread; the asker waits a bounded time for it:
+
+- `ok`: the camera took the trigger. Never that the picture is on the card.
+- `no-camera`: none was found, even when looked for at once.
+- `slow`: the camera had not taken it when the time ran out; the trigger is left to finish.
+- `busy`: the shot before is still running.
+- `error-<reason>`: the camera failed; it is let go and looked for again.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from dataclasses import dataclass, field
+
+from layer_intervalometer_usb.camera import Camera, CameraError, OpenCamera
+
+_log = logging.getLogger("bespok3d.layer_intervalometer_usb")
+
+LOOK_INTERVAL_S = 5.0
+# The 1000D's RAW file was reported about 1.4 s after the trigger (measured, 2026-12-01).
+EVENT_WINDOW_S = 5.0
+EVENT_WAIT_MS = 200
+JOB_WAIT_S = 0.1
+# The plugin waits 2 s for a `fired` line; this leaves it the margin.
+FIRE_ANSWER_DEADLINE_S = 1.5
+
+SHOT_OK = "ok"
+NO_CAMERA = "no-camera"
+SLOW = "slow"
+BUSY = "busy"
+
+
+@dataclass
+class FireJob:
+    shot_number: int
+    done: threading.Event = field(default_factory=threading.Event)
+    result: str = SLOW
+
+
+class CameraWorker:
+    """The open camera, if any, the shot being fired, and the last shot for the file log."""
+
+    def __init__(self, open_camera: OpenCamera) -> None:
+        self.open_camera = open_camera
+        self.camera: Camera | None = None
+        self.last_look = -LOOK_INTERVAL_S
+        self.last_shot: int | None = None
+        self.events_until = 0.0
+        self.jobs: queue.Queue[FireJob] = queue.Queue()
+        self.lock = threading.Lock()
+        self.shot_running = False
+        self.stopping = threading.Event()
+
+    def fire(self, shot_number: int, deadline_s: float = FIRE_ANSWER_DEADLINE_S) -> str:
+        """Fire for one shot and say how it went. Called from the socket's threads."""
+        with self.lock:
+            if self.shot_running:
+                return BUSY
+            self.shot_running = True
+        job = FireJob(shot_number)
+        self.jobs.put(job)
+        if not job.done.wait(deadline_s):
+            _log.info(
+                "shot %d: the camera had not taken the trigger after %s s", shot_number, deadline_s
+            )
+        return job.result
+
+    def run(self) -> None:
+        """The thread's target: one step at a time until stopped."""
+        while not self.stopping.is_set():
+            self.step()
+        self.drop_camera("the companion is stopping")
+
+    def stop(self) -> None:
+        self.stopping.set()
+
+    def step(self) -> None:
+        """Fire a waiting shot; otherwise look for a camera if due, or read events after a shot."""
+        try:
+            job = self.jobs.get(timeout=JOB_WAIT_S)
+        except queue.Empty:
+            self.look_if_due()
+            self.read_events()
+            return
+        self.handle(job)
+
+    def handle(self, job: FireJob) -> None:
+        try:
+            job.result = self.fire_now(job.shot_number)
+        except Exception as unexpected:  # one shot failing must not end the thread
+            _log.exception("shot %d failed", job.shot_number)
+            job.result = f"error-{type(unexpected).__name__}"
+        finally:
+            job.done.set()
+            with self.lock:
+                self.shot_running = False
+
+    def fire_now(self, shot_number: int) -> str:
+        if self.camera is None:
+            self.look_now()
+        camera = self.camera
+        if camera is None:
+            return NO_CAMERA
+        try:
+            camera.trigger()
+        except CameraError as trigger_error:
+            self.drop_camera(f"shot {shot_number} failed: {trigger_error.reason}")
+            return f"error-{trigger_error.reason}"
+        self.last_shot = shot_number
+        self.events_until = time.monotonic() + EVENT_WINDOW_S
+        _log.info("shot %d: the camera took the trigger", shot_number)
+        return SHOT_OK
+
+    def look_if_due(self) -> None:
+        if self.camera is None and time.monotonic() - self.last_look >= LOOK_INTERVAL_S:
+            self.look_now()
+
+    def look_now(self) -> None:
+        self.last_look = time.monotonic()
+        try:
+            self.camera = self.open_camera()
+        except CameraError as open_error:
+            _log.info("a camera was found but could not be opened: %s", open_error.reason)
+            return
+        if self.camera is not None:
+            _log.info("camera opened: %s", getattr(self.camera, "model", "a camera"))
+
+    def read_events(self) -> None:
+        """Read one event, only in the window after a shot."""
+        camera = self.camera
+        if camera is None or time.monotonic() >= self.events_until:
+            return
+        try:
+            new_file = camera.next_file_added(EVENT_WAIT_MS)
+        except CameraError as event_error:
+            self.drop_camera(f"reading its events failed: {event_error.reason}")
+            return
+        if new_file is not None:
+            _log.info("shot %s: %s is on the camera", self.last_shot, new_file)
+
+    def drop_camera(self, why: str) -> None:
+        if self.camera is None:
+            return
+        self.camera.close()
+        self.camera = None
+        _log.info("camera let go: %s", why)

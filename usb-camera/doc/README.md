@@ -1,0 +1,56 @@
+<!--
+SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# Layer Intervalometer: camera on USB
+
+A companion package of **Layer Intervalometer** (0.0.19 or later). It lets the printer take its
+pictures with a camera plugged in by the camera's own USB cable, with no box.
+
+**Not yet tried on a printer.** Tried on a computer: Canon EOS 1000D (this package, 0.0.1). With
+the gphoto2 tool alone, before this package existed: Nikon D3100 and Nikon D7000 too.
+
+## How to use it
+
+1. Install Layer Intervalometer and this package.
+2. Plug the camera into the printer with its USB cable and switch it on. **Set the lens to manual
+   focus (M).** On autofocus a camera that cannot find focus (a dark room, a plain surface) holds
+   the shot: a Nikon D7000 waited a whole minute before taking it, and every picture due in that
+   minute was missed.
+3. Open Layer Intervalometer's page: the box card says "Box found." with the board `usb-camera`
+   and the output `usb`. Press **Test shot**: the camera takes a picture.
+
+A box plugged in comes first: with both, the box is the one fired.
+
+## What it does
+
+- It looks for a camera every few seconds, through gphoto2, which knows a very long list of
+  cameras (the gphoto project lists them). It only opens a camera gphoto2 lists on a USB port,
+  never a serial device, so the printer's own boards are never opened. With several cameras, the
+  first one listed.
+- When the camera has the setting (Canon cameras do), it is told to keep pictures on its card.
+  Nothing else on the camera is changed.
+- It answers Layer Intervalometer on a local socket, `/tmp/layer-intervalometer-usb.sock`, as a
+  box does. For each shot the page says "usb: sent" when the camera took the trigger; that is
+  not yet proof the picture is on the card. The package's log says which shot became which file.
+- What else the page can say: no camera is connected; the camera was still busy with the shot
+  before; the camera was slow to take the trigger (it is left to finish); or an error with
+  gphoto2's number, after which the camera is let go and looked for again.
+- The camera runs in a process of its own. If the camera library crashes, the page says the
+  camera crashed for that shot, the process is started again within a few seconds, and the next
+  shot goes through. Between shots the camera is left alone.
+
+## Good to know
+
+- Some camera makers advise against connecting a camera through a USB hub. On a Snapmaker U1 the
+  printer's USB ports sit behind its own hub, so this is the first thing being tried on a printer.
+- A camera may fall asleep on USB, and its battery runs down while it is held awake. Mains power
+  for the camera is a good idea for long prints. Neither has been measured yet.
+- It restarts nothing when installed: no Klipper, Moonraker or web server restart.
+
+## Licences
+
+This package is AGPL-3.0-or-later. It ships gphoto2's Python binding as an unmodified wheel
+(LGPL-3.0-or-later), which carries libgphoto2 (LGPL-2.1-or-later), in a virtual environment of its
+own.

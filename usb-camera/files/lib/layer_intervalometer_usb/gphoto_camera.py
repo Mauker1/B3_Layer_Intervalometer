@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The camera, through gphoto2's Python binding (DESIGN.md section 4.8).
+
+Only a camera gphoto2's own detection lists on a `usb:` port is opened, by that port: a serial
+port is never named, so a toolhead or the printer's main board is never opened. With several
+cameras, the first listed.
+
+On opening, `capturetarget` is set to the memory card where the camera has it (the Canons), so the
+pictures stay on the card as they did on the Mac (check 9). Nothing else on the camera is changed.
+
+gphoto2 is imported when a camera is first looked for, not when this module is, so the rest of the
+companion loads and is tested on a machine without it. Its errors carry a negative number, which
+becomes the reason word `gphoto2-<number>`.
+"""
+
+from __future__ import annotations
+
+import logging
+from importlib import import_module
+from typing import Any
+
+from layer_intervalometer_usb.camera import Camera, CameraError
+
+_log = logging.getLogger("bespok3d.layer_intervalometer_usb")
+
+USB_PORT_PREFIX = "usb:"
+CAPTURE_TARGET = "capturetarget"
+CARD_WORD = "card"
+
+
+def open_first_usb_camera() -> Camera | None:
+    """The first camera gphoto2 lists on a USB port, opened; None when there is none."""
+    gphoto = import_module("gphoto2")
+    try:
+        detected = listed_cameras(gphoto.Camera.autodetect())
+    except gphoto.GPhoto2Error as detect_error:
+        raise CameraError(reason_of(detect_error)) from detect_error
+    on_usb = [(model, port) for model, port in detected if port.startswith(USB_PORT_PREFIX)]
+    if not on_usb:
+        return None
+    model, port = on_usb[0]
+    try:
+        return GphotoCamera(gphoto, opened_camera(gphoto, model, port), model)
+    except gphoto.GPhoto2Error as open_error:
+        raise CameraError(reason_of(open_error)) from open_error
+
+
+def listed_cameras(camera_list: Any) -> list[tuple[str, str]]:
+    """(model, port) for each camera detected. Indexed, because iterating the list is deprecated."""
+    return [
+        (camera_list.get_name(index), camera_list.get_value(index))
+        for index in range(len(camera_list))
+    ]
+
+
+def opened_camera(gphoto: Any, model: str, port: str) -> Any:
+    """A gphoto2 camera opened on exactly this port, as this model, with pictures kept on card."""
+    camera = gphoto.Camera()
+    ports = gphoto.PortInfoList()
+    ports.load()
+    camera.set_port_info(ports[ports.lookup_path(port)])
+    models = gphoto.CameraAbilitiesList()
+    models.load()
+    camera.set_abilities(models[models.lookup_model(model)])
+    camera.init()
+    keep_pictures_on_card(gphoto, camera)
+    return camera
+
+
+def keep_pictures_on_card(gphoto: Any, camera: Any) -> None:
+    """Point `capturetarget` at the card, where the camera has that setting at all."""
+    config = camera.get_config()
+    try:
+        target = config.get_child_by_name(CAPTURE_TARGET)
+    except gphoto.GPhoto2Error:
+        return
+    choices = [target.get_choice(index) for index in range(target.count_choices())]
+    card_choices = [choice for choice in choices if CARD_WORD in choice.lower()]
+    if not card_choices or target.get_value() == card_choices[0]:
+        return
+    target.set_value(card_choices[0])
+    camera.set_config(config)
+    _log.info("pictures set to be kept on the camera's card (%s)", card_choices[0])
+
+
+def reason_of(gphoto_error: Any) -> str:
+    return f"gphoto2{gphoto_error.code}"
+
+
+class GphotoCamera:
+    """One camera opened through gphoto2."""
+
+    def __init__(self, gphoto: Any, camera: Any, model: str) -> None:
+        self.gphoto = gphoto
+        self.camera = camera
+        self.model = model
+
+    def trigger(self) -> None:
+        try:
+            self.camera.trigger_capture()
+        except self.gphoto.GPhoto2Error as trigger_error:
+            raise CameraError(reason_of(trigger_error)) from trigger_error
+
+    def next_file_added(self, timeout_ms: int) -> str | None:
+        try:
+            event_kind, event_detail = self.camera.wait_for_event(timeout_ms)
+        except self.gphoto.GPhoto2Error as event_error:
+            raise CameraError(reason_of(event_error)) from event_error
+        if event_kind != self.gphoto.GP_EVENT_FILE_ADDED:
+            return None
+        return f"{event_detail.folder}/{event_detail.name}"
+
+    def close(self) -> None:
+        try:
+            self.camera.exit()
+        except self.gphoto.GPhoto2Error as exit_error:
+            _log.info("letting the camera go failed: %s", reason_of(exit_error))

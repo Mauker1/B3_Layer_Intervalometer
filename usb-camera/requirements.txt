@@ -1,0 +1,7 @@
+# The companion's one dependency, resolved at build time for the printer (aarch64, CPython 3.11)
+# and installed by the daemon into a venv belonging to this package alone. The printer never runs
+# pip. The wheel carries libgphoto2 and its camera drivers inside; its aarch64 build is tagged
+# manylinux_2_28, which the U1's glibc 2.38 runs (DESIGN.md section 4.8).
+#
+# Pinned exactly, so two builds of the same version ship the same code.
+gphoto2==2.6.4

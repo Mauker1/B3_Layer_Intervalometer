@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Mauker and the Bespok3d contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the companion needs from a camera, whatever speaks to it.
+
+`gphoto_camera.py` is the real one; the tests use a pretend one. Keeping the shape this small is
+what lets everything above it be tested on a machine with no camera and no gphoto2.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Protocol
+
+
+class CameraError(Exception):
+    """A camera that failed. `reason` is one word, as it goes into a `fired` line."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class Camera(Protocol):
+    """One open camera."""
+
+    def trigger(self) -> None:
+        """Press the shutter; return once the camera has taken the request. Raises CameraError."""
+
+    def next_file_added(self, timeout_ms: int) -> str | None:
+        """Wait up to `timeout_ms` for an event; the new file's path if it was one, else None."""
+
+    def close(self) -> None:
+        """Let the camera go. Never raises."""
+
+
+# Opens the camera to use, or returns None when there is none. Raises CameraError.
+OpenCamera = Callable[[], Camera | None]
