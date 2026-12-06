@@ -5,6 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Changelog
 
+## 0.1.2
+
+**The video tool has its home on my site now:**
+https://mauker.com.br/tools/timelapse-video-maker/. The page's "Make the video" link opens it
+there. It is the same tool, copied from this repository; the copy at
+https://mauker1.github.io/Layer_Intervalometer/ stays up, so 0.1.1's link keeps working. Nothing
+else changed.
+
 ## 0.1.1
 
 **The project is called Layer Intervalometer now, without the B3.** Its repository moved to

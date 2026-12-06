@@ -13,7 +13,7 @@ from __future__ import annotations
 # computer's own, and this page is plain http on the printer's address, where the tool would have
 # no encoder (measured in Chrome, 2026-12-05). A link loads nothing, so the page still works on a
 # printer with no internet; the tool needs it only once, to open.
-VIDEO_TOOL_ADDRESS = "https://mauker1.github.io/Layer_Intervalometer/"
+VIDEO_TOOL_ADDRESS = "https://mauker.com.br/tools/timelapse-video-maker/"
 
 PRINTS_CARD = f"""<details class="card fold prints">
   <summary><h2>Recent prints</h2></summary>

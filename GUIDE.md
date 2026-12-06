@@ -122,7 +122,7 @@ Where each part goes on the 4 x 6 cm perfboard, seen from the parts side, with e
 
 ![The carrier board laid out on a 14 x 20 hole perfboard, with each wire coloured by its net](hardware/carrier-board-xiao-c3-perfboard-4x6.svg)
 
-<!-- PHOTO: the built perfboard box, parts side, and the back with its wires. -->
+<p align="center"><img src="images/carrier-perfboard-built-parts-side.jpg" width="360" alt="The built perfboard box from the parts side: the XIAO ESP32-C3 at the bottom left with its USB-C cable, the button, the two optocouplers, the infrared light on the right edge and the 2.5 mm jack with its shutter cable"> <img src="images/carrier-perfboard-built-back.jpg" width="360" alt="The back of the same perfboard: solder bridges joining the holes along each net and two orange wires where a bridge would cross another"></p>
 
 ### 3.3 Before you solder
 
@@ -202,12 +202,32 @@ The box runs MicroPython 1.29 and the box program, copied as bytecode. The comma
    it starts, blue when it is ready, and green with a phone connected. Pressing its button fires
    every output once and flashes the light white.
 
-**Updating the firmware later:** a running box ignores Ctrl-C after its first 5 seconds. Send it
-`exit-to-prompt` first, then copy as above:
+**Updating the firmware later:** unplug the box from the printer and plug it into your computer.
+On a Mac, `ls /dev/cu.usbmodem*` shows its port (`/dev/cu.usbmodem101`, say). Build the new
+program (step 3), then:
 
-```sh
-printf 'exit-to-prompt\n' > PORTNAME
-```
+1. A running box ignores Ctrl-C after its first 5 seconds, so ask it to stop first:
+
+   ```sh
+   printf 'exit-to-prompt\n' > PORTNAME
+   ```
+
+2. Remove the program's old source files: a `.py` on the board is loaded before the new bytecode
+   of the same name. This keeps `main.py`, `board.txt` and the phone pairing:
+
+   ```sh
+   mpremote connect PORTNAME exec "import os; [os.remove(name) for name in os.listdir() if name.endswith('.py') and name != 'main.py']"
+   ```
+
+3. Firmware older than 0.6.1 kept its faults in a file; once read, it can go:
+
+   ```sh
+   mpremote connect PORTNAME cat :faults.txt
+   mpremote connect PORTNAME rm :faults.txt
+   ```
+
+4. Copy the new program as in step 4, then plug the box back into the printer. Its card on the
+   page shows the new firmware version.
 
 ## 5. Install the plugin
 
@@ -269,10 +289,19 @@ board.
 - The box closes focus first, for 0.2 s, then the shutter. Focus also wakes a sleeping camera.
 - Tested cameras: Nikon D7000, Nikon D3100, Canon EOS 1000D (Rebel XS).
 
-<!-- PHOTO: the box on its USB cable with the shutter cable plugged into a camera. -->
-##### Nothing fires? 
+<p align="center"><img src="images/box-shutter-cable-on-camera.jpg" width="480" alt="The box on its USB cable, its shutter cable running from the 2.5 mm jack to the remote socket of a Nikon D7000 on a tripod"></p>
 
-Push both plugs fully home; check the camera is on and not in a menu; try manual focus.
+<table>
+  <tr><th align="center">Issue</th><th align="center">Steps</th></tr>
+  <tr>
+    <td align="center" valign="middle">Nothing fires</td>
+    <td valign="middle"><ul>
+      <li>Push both plugs fully home.</li>
+      <li>Check the camera is on and not in a menu.</li>
+      <li>Try manual focus.</li>
+    </ul></td>
+  </tr>
+</table>
 
 ### 7.2 Infrared
 
@@ -298,7 +327,8 @@ Push both plugs fully home; check the camera is on and not in a menu; try manual
   letters (the box card says the exact name). The phone reconnects by itself after that.
 - One phone at a time. Keep its camera app open and in front: the box presses volume up.
 
-<!-- PHOTO: the phone's Bluetooth list showing "Layer shutter XX:YY" (a pretend name). -->
+<p align="center"><img src="images/phone-bluetooth-list.jpg" width="300" alt="A phone's Bluetooth list with the box paired and connected as Layer shutter XX:YY, a pretend name in place of the box's own letters"></p>
+
 - To pair another phone, press **Forget paired phones** on the box card, then remove the box from the old phone's Bluetooth list.
 
 ### 7.5 A camera on the printer's USB, with no box
@@ -393,7 +423,7 @@ The pictures are on the camera's card (or the phone). Copy them to a computer, i
 
 ### 10.1 With the video tool
 
-**[The video tool](https://mauker1.github.io/B3_Layer_Intervalometer/)** is a web page that makes the video on your own computer: nothing is uploaded, the pictures never leave it.
+**[The video tool](https://mauker.com.br/tools/timelapse-video-maker/)** is a web page that makes the video on your own computer: nothing is uploaded, the pictures never leave it.
 
 1. Drop the folder of pictures on the page, or choose them. It puts them in the order they were
    taken and sets aside anything it cannot open, saying which.
@@ -436,46 +466,52 @@ ffmpeg -framerate 30 -pattern_type glob -i '*.JPG' -vf "scale=1920:-2,format=yuv
 
 ## 11. Troubleshooting
 
-**The box is not found**
-
-- Use a data USB cable, not a charge-only one.
-- Look at **Help and diagnostics** on the page: every serial device the printer has is listed by
-  name. A box shows as a MicroPython board.
-- Unplug the box and plug it back in. If the page says the box is at its prompt, its program
-  stopped: plug it in again, and if it keeps happening, copy the firmware again (section 4).
-
-**Shots are sent but there are no pictures**
-
-- The camera is asleep, in a menu, or in a remote mode that blocks the cable.
-- Autofocus could not find focus: switch the lens to Manual Focus (M or MF).
-- The cable is in the wrong socket, or not fully inserted.
-- For the phone, its camera app is closed or in the background.
-
-**Bluetooth**
-
-- The box card says what the radio is doing. "Starting" for the first few seconds after the box
-  is plugged in is normal.
-- "Did not start": unplug the box and plug it in again, on another USB port if it keeps
-  happening. The other outputs still fire meanwhile.
-- A phone that will not reconnect: **Forget paired phones** on the page, remove the box on the
-  phone, and pair again.
-
-**Pictures by layer never come**
-
-- The slicer does not write layer numbers: the page says so after ten minutes of a print. Use
-  pictures by time, or a slicer that writes them.
-
-**Parked pictures are taken without parking**
-
-- The plan card says why. Most often the slicer line is missing from Timelapse G-code, or the
-  print was sliced before you added it: slice again.
-
-**Missed shots**
-
-- The recent prints card gives each miss its reason: no box, the box did not answer, no phone
-  connected, a layer that came and went between two looks (a gap setting longer than a layer
-  takes), or, with parking, the head parked and came back between two looks (the printer was too
-  busy to be asked in time).
+<table>
+  <tr><th align="center">Issue</th><th align="center">Steps</th></tr>
+  <tr>
+    <td align="center" valign="middle">The box is not found</td>
+    <td valign="middle"><ul>
+      <li>Use a data USB cable, not a charge-only one.</li>
+      <li>Look at <strong>Help and diagnostics</strong> on the page: every serial device the printer has is listed by name. A box shows as a MicroPython board.</li>
+      <li>Unplug the box and plug it back in. If the page says the box is at its prompt, its program stopped: plug it in again, and if it keeps happening, copy the firmware again (section 4).</li>
+    </ul></td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">Shots are sent but there are no pictures</td>
+    <td valign="middle"><ul>
+      <li>The camera is asleep, in a menu, or in a remote mode that blocks the cable.</li>
+      <li>Autofocus could not find focus: switch the lens to Manual Focus (M or MF).</li>
+      <li>The cable is in the wrong socket, or not fully inserted.</li>
+      <li>For the phone, its camera app is closed or in the background.</li>
+    </ul></td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">Bluetooth</td>
+    <td valign="middle"><ul>
+      <li>The box card says what the radio is doing. "Starting" for the first few seconds after the box is plugged in is normal.</li>
+      <li>"Did not start": unplug the box and plug it in again, on another USB port if it keeps happening. The other outputs still fire meanwhile.</li>
+      <li>A phone that will not reconnect: <strong>Forget paired phones</strong> on the page, remove the box on the phone, and pair again.</li>
+    </ul></td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">Pictures by layer never come</td>
+    <td valign="middle"><ul>
+      <li>The slicer does not write layer numbers: the page says so after ten minutes of a print. Use pictures by time, or a slicer that writes them.</li>
+    </ul></td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">Parked pictures are taken without parking</td>
+    <td valign="middle"><ul>
+      <li>The plan card says why. Most often the slicer line is missing from Timelapse G-code, or the print was sliced before you added it: slice again.</li>
+    </ul></td>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">Missed shots</td>
+    <td valign="middle"><ul>
+      <li>The recent prints card gives each miss its reason: no box, the box did not answer, no phone connected, a layer that came and went between two looks (a gap setting longer than a layer takes), or, with parking, the head parked and came back between two looks (the printer was too busy to be asked in time).</li>
+    </ul></td>
+  </tr>
+</table>
 
 ## 12. Tested hardware
 
